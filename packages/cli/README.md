@@ -323,6 +323,8 @@ forge sites apply --file config/forge/production/site.json --check
 forge sites apply --file config/forge/production/site.json
 ```
 
+An [agent skill](https://agentskills.io) for site files and load balancer files ships with the package, in `skills/forge-site-files/SKILL.md`. Copy it, or link it, into the skills folder of your agent (for example `.claude/skills/forge-site-files/`).
+
 ### `load-balancer` — Manage the site of a load balancer
 
 ```bash
