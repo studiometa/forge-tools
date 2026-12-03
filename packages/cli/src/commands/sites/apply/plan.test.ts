@@ -10,7 +10,7 @@ import {
   siteRoots,
 } from "./plan.ts";
 import type { SiteFile } from "./site-file.ts";
-import { daemon, domain, job, redirect, securityRule, site } from "./test-fixtures.ts";
+import { certificate, daemon, domain, job, redirect, securityRule, site } from "./test-fixtures.ts";
 
 const A = "/home/forge/a.example.com";
 const STAGING = "/home/forge/a.example.com-staging";
@@ -1454,6 +1454,106 @@ describe("buildPlan with security rules", () => {
     );
     expect(plan.changes).toEqual([
       { action: "delete-security-rule", id: 1, name: "staging", path: null },
+    ]);
+  });
+});
+
+describe("buildPlan with a certificate", () => {
+  const certificateFile: SiteFile = {
+    server: "web-1",
+    domain: "a.example.com",
+    aliases: ["b.example.com", "A.example.com"],
+    certificate: "letsencrypt",
+  };
+  /** The site and its alias are on Forge: only the certificates differ. */
+  const onForge = (certificates: RemoteState["certificates"]) =>
+    sharedServer({ domains: ["a.example.com", "b.example.com"], certificates });
+
+  it("requests a certificate for each domain that is not on Forge yet", () => {
+    const plan = buildPlan(certificateFile, onForge({}));
+    expect(plan.changes).toEqual([
+      { action: "create-certificate", domain: "a.example.com", type: "letsencrypt" },
+      { action: "create-certificate", domain: "b.example.com", type: "letsencrypt" },
+    ]);
+    expect(describeChange(plan.changes[0])).toBe(
+      "+ request letsencrypt certificate for a.example.com",
+    );
+  });
+
+  it("keeps an active certificate, and warns when it has another type", () => {
+    const plan = buildPlan(
+      certificateFile,
+      onForge({
+        "a.example.com": { domainId: 456, certificates: [certificate(1)] },
+        "b.example.com": {
+          domainId: 45600,
+          certificates: [certificate(2, { type: "existing" })],
+        },
+      }),
+    );
+    expect(plan).toEqual({
+      changes: [],
+      warnings: ["Domain b.example.com has an active existing certificate: apply keeps it."],
+    });
+  });
+
+  it("activates the last installed certificate and waits for one in progress", () => {
+    const plan = buildPlan(
+      certificateFile,
+      onForge({
+        "a.example.com": {
+          domainId: 456,
+          certificates: [
+            certificate(3, { active: false }),
+            certificate(1, { active: false }),
+            certificate(4, { active: false, status: "removing" }),
+          ],
+        },
+        "b.example.com": {
+          domainId: 45600,
+          certificates: [certificate(5, { active: false, status: "installing" })],
+        },
+      }),
+    );
+    expect(plan).toEqual({
+      changes: [{ action: "activate-certificate", domain: "a.example.com", domainId: 456, id: 3 }],
+      warnings: ["The certificate of b.example.com is installing on Forge."],
+    });
+    expect(describeChange(plan.changes[0])).toBe("~ activate certificate 3 of a.example.com");
+  });
+
+  it("requests a failed certificate again only with force", () => {
+    const state = onForge({
+      "a.example.com": {
+        domainId: 456,
+        certificates: [certificate(1, { active: false, status: "failed" })],
+      },
+      "b.example.com": { domainId: 45600, certificates: [certificate(2)] },
+    });
+
+    expect(buildPlan(certificateFile, state)).toEqual({
+      changes: [],
+      warnings: [
+        "The certificate of a.example.com failed on Forge: check that the DNS of a.example.com points to the server, then run apply with --force to request it again.",
+      ],
+    });
+    expect(buildPlan(certificateFile, state, { force: true }).changes).toEqual([
+      { action: "create-certificate", domain: "a.example.com", type: "letsencrypt" },
+    ]);
+  });
+
+  it("requests a certificate when the domain has only certificates of another type", () => {
+    const plan = buildPlan(
+      { ...certificateFile, aliases: [] },
+      onForge({
+        "a.example.com": {
+          domainId: 456,
+          certificates: [certificate(1, { type: "csr", active: false })],
+        },
+      }),
+    );
+    expect(plan.changes).toEqual([
+      { action: "create-certificate", domain: "a.example.com", type: "letsencrypt" },
     ]);
   });
 });

@@ -16,7 +16,15 @@ import {
 } from "./apply.ts";
 import type { Change } from "./plan.ts";
 import type { SiteFile } from "./site-file.ts";
-import { daemon, fakeForge, job, redirect, securityRule, site } from "./test-fixtures.ts";
+import {
+  certificate,
+  daemon,
+  fakeForge,
+  job,
+  redirect,
+  securityRule,
+  site,
+} from "./test-fixtures.ts";
 
 const A = "/home/forge/a.example.com";
 const sibling = site(457, "a.example.com-staging");
@@ -1339,5 +1347,90 @@ describe("applySiteFile with security rules", () => {
   it("renders only the rules that the plan creates or updates", () => {
     const credentials = securityCredentials(securityFile, { changes: [], warnings: [] }, {});
     expect(credentials.size).toBe(0);
+  });
+});
+
+describe("applySiteFile with a certificate", () => {
+  const certificateFile: SiteFile = {
+    server: 123,
+    domain: "a.example.com",
+    aliases: ["b.example.com"],
+    certificate: "letsencrypt",
+  };
+
+  it("requests a certificate for a new alias, and activates an installed one", async () => {
+    const { ctx, calls, state } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      certificates: { 456: [certificate(1, { active: false })] },
+    });
+    await applySiteFile(certificateFile, "123", ctx);
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/456/domains",
+        { name: "b.example.com", allow_wildcard_subdomains: false, www_redirect_type: "none" },
+      ],
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/456/domains/456/certificates/1/actions",
+        { action: "enable" },
+      ],
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/456/domains/45600/certificates",
+        { type: "letsencrypt" },
+      ],
+    ]);
+    expect(state.certificates[45600]).toEqual([
+      expect.objectContaining({ id: 700, status: "installing" }),
+    ]);
+  });
+
+  it("reads the certificates of the domains of the file only, and changes nothing when they are active", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      domains: { 456: ["b.example.com", "c.example.com"] },
+      certificates: { 456: [certificate(1)], 45600: [certificate(2)] },
+    });
+    await applySiteFile(certificateFile, "123", ctx);
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([]);
+    expect(calls.filter(([, url]) => url.endsWith("/certificates")).map(([, url]) => url)).toEqual([
+      "/orgs/org/servers/123/sites/456/domains/456/certificates",
+      "/orgs/org/servers/123/sites/456/domains/45600/certificates",
+    ]);
+  });
+
+  it("requests the certificates of a new site once Forge installs it", async () => {
+    const { ctx, calls } = fakeForge();
+    const plan = await applySiteFile({ ...certificateFile, type: "php" }, "123", ctx);
+
+    expect(plan.changes).toContainEqual({
+      action: "create-certificate",
+      domain: "b.example.com",
+      type: "letsencrypt",
+    });
+    expect(calls.filter(([method]) => method !== "GET").map(([m, url]) => `${m} ${url}`)).toEqual([
+      "POST /orgs/org/servers/123/sites",
+      "POST /orgs/org/servers/123/sites/999/domains",
+      "POST /orgs/org/servers/123/sites/999/domains/999/certificates",
+      "POST /orgs/org/servers/123/sites/999/domains/99900/certificates",
+    ]);
+  });
+
+  it("stops when a domain of a new certificate is not on the site", async () => {
+    const { ctx, client, state } = fakeForge({ sites: [site(456, "a.example.com")] });
+    const post = client.post.getMockImplementation()!;
+    // Forge accepts the alias but does not list it yet.
+    client.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+      const created = await post(url, body);
+      state.domains = {};
+      return created;
+    });
+
+    await expect(applySiteFile(certificateFile, "123", ctx)).rejects.toThrow(
+      "Domain b.example.com is not on the site a.example.com",
+    );
   });
 });

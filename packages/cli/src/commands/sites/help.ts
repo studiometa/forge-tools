@@ -42,7 +42,8 @@ ${colors.bold("OPTIONS:")}
   --check             Print the plan and change nothing: exit 0 when Forge matches,
                       exit 1 when it differs, another code on error
   --force             Also set the credentials of every declared security rule
-                      (Forge never returns them, so apply cannot compare them)
+                      (Forge never returns them, so apply cannot compare them),
+                      and request again a certificate that failed
   -f, --format <fmt>  Output format: json, human
 
 ${colors.bold("SITE FILE:")}
@@ -78,6 +79,8 @@ ${colors.bold("SITE FILE:")}
       password }] }]                      the others ([] deletes all). Each password
                                           uses environment variables, e.g.
                                           {{ BASIC_AUTH_PASSWORD }}
+    certificate                           letsencrypt: request a certificate for each
+                                          domain without one, activate an installed one
     pushToDeploy                          true or false: deploy on a push to the branch
     deploymentRetention                   Releases to keep (1 to 100), zero-downtime sites only
     workers, schedule                     Create missing ones, delete the ones of the site

@@ -5,6 +5,7 @@
 
 import type {
   BackgroundProcessAttributes,
+  CertificateAttributes,
   DatabaseAttributes,
   DatabaseUserAttributes,
   DomainAttributes,
@@ -49,6 +50,7 @@ export type DatabaseUser = DatabaseUserAttributes & { id: number };
 export type Domain = DomainAttributes & { id: number };
 export type RedirectRule = RedirectRuleAttributes & { id: number };
 export type SecurityRule = SecurityRuleAttributes & { id: number };
+export type Certificate = CertificateAttributes & { id: number };
 
 /** Shown in place of a generated password. */
 export const GENERATED = "<generated>";
@@ -94,12 +96,18 @@ export interface RemoteState {
   redirects?: RedirectRule[];
   /** Security rules of the site; empty when the site does not exist. */
   securityRules?: SecurityRule[];
+  /**
+   * Certificates of each domain of the file that is on Forge, by domain name in lower case, with
+   * the ID of the domain. A domain that is not on Forge yet is absent.
+   */
+  certificates?: Record<string, { domainId: number; certificates: Certificate[] }>;
 }
 
 export interface PlanOptions {
   /**
    * Set the credentials of every declared security rule, even when the rule matches: Forge
-   * never returns them, so the plan cannot compare them.
+   * never returns them, so the plan cannot compare them. Also request again a certificate that
+   * failed.
    */
   force?: boolean;
   /**
@@ -205,6 +213,9 @@ export type Change =
       usernames: string[];
     }
   | { action: "delete-security-rule"; id: number; name: string; path: string | null }
+  /** A domain that is not on Forge yet gets its ID when apply creates the certificate. */
+  | { action: "create-certificate"; domain: string; type: NonNullable<SiteFile["certificate"]> }
+  | { action: "activate-certificate"; domain: string; domainId: number; id: number }
   | {
       action: "delete-job";
       id: number;
@@ -650,6 +661,67 @@ function planSecurityRules(
   }
 }
 
+/** The domains of the file: the site name, then the aliases, each once. */
+export function fileDomains(file: Pick<SiteFile, "domain" | "aliases">): string[] {
+  const names: string[] = [];
+  for (const name of [file.domain, ...(file.aliases ?? [])]) {
+    if (!names.some((other) => sameName(other, name))) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Plan a certificate for each domain of the file: keep an active one, activate the last
+ * installed one of the type, and request one when the domain has none. A request that failed
+ * (often a DNS that does not point to the server yet) is requested again only with `force`,
+ * because Let's Encrypt limits the failed requests.
+ */
+function planCertificates(
+  file: SiteFile,
+  state: RemoteState,
+  options: PlanOptions,
+  changes: Change[],
+  warnings: string[],
+): void {
+  const type = file.certificate;
+  if (!type) return;
+
+  for (const name of fileDomains(file)) {
+    const record = state.certificates?.[name.toLowerCase()];
+    if (!record) {
+      changes.push({ action: "create-certificate", domain: name, type });
+      continue;
+    }
+    const active = record.certificates.find((certificate) => certificate.active);
+    if (active) {
+      if (active.type !== type) {
+        warnings.push(`Domain ${name} has an active ${active.type} certificate: apply keeps it.`);
+      }
+      continue;
+    }
+    const latest = record.certificates
+      .filter((certificate) => certificate.type === type && certificate.status !== "removing")
+      .toSorted((a, b) => a.id - b.id)
+      .at(-1);
+    if (latest?.status === "installed") {
+      changes.push({
+        action: "activate-certificate",
+        domain: name,
+        domainId: record.domainId,
+        id: latest.id,
+      });
+    } else if (latest && !latest.status.startsWith("failed")) {
+      warnings.push(`The certificate of ${name} is ${latest.status} on Forge.`);
+    } else if (latest && !options.force) {
+      warnings.push(
+        `The certificate of ${name} failed on Forge: check that the DNS of ${name} points to the server, then run apply with --force to request it again.`,
+      );
+    } else {
+      changes.push({ action: "create-certificate", domain: name, type });
+    }
+  }
+}
+
 function describeOwnership(ownership: Ownership): string {
   return ownership === "ambiguous" ? "its owner is not certain" : "it runs as root";
 }
@@ -846,6 +918,7 @@ export function buildPlan(file: SiteFile, state: RemoteState, options: PlanOptio
   planDeployScript(file, state, options, changes);
   planRedirects(file, state, changes);
   planSecurityRules(file, state, options, changes);
+  planCertificates(file, state, options, changes, warnings);
   planWorkers(file, state, changes, warnings);
   planSchedule(file, state, changes, warnings);
 
@@ -914,6 +987,10 @@ export function describeChange(change: Change): string {
       return `~ update security rule ${change.id} ${change.name}: path ${quoted(change.from)} → ${quoted(change.to)}, users: ${change.usernames.join(", ")} (passwords from the environment)`;
     case "delete-security-rule":
       return `- delete security rule ${change.id}: ${change.name} (path: ${quoted(change.path)})`;
+    case "create-certificate":
+      return `+ request ${change.type} certificate for ${change.domain}`;
+    case "activate-certificate":
+      return `~ activate certificate ${change.id} of ${change.domain}`;
     case "create-worker":
       return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-worker":
