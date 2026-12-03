@@ -6,7 +6,15 @@ import { vi } from "vitest";
 
 import type { CliExecutorContext } from "../../../context.ts";
 import type { LoadBalancingNode } from "../../load-balancer/apply/plan.ts";
-import type { Daemon, Domain, RedirectRule, ScheduledJob, SecurityRule, Site } from "./plan.ts";
+import type {
+  Certificate,
+  Daemon,
+  Domain,
+  RedirectRule,
+  ScheduledJob,
+  SecurityRule,
+  Site,
+} from "./plan.ts";
 
 export function site(id: number, name: string, overrides: Partial<Site> = {}): Site {
   return {
@@ -113,6 +121,22 @@ export function securityRule(
     name,
     path,
     status: "installed",
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+export function certificate(id: number, overrides: Partial<Certificate> = {}): Certificate {
+  return {
+    id,
+    type: "letsencrypt",
+    verification_method: "http-01",
+    key_type: "ecdsa",
+    preferred_chain: null,
+    request_status: "created",
+    status: "installed",
+    active: true,
     created_at: "2024-01-01T00:00:00Z",
     updated_at: "2024-01-01T00:00:00Z",
     ...overrides,
@@ -249,6 +273,8 @@ export interface FakeForge {
   redirects: RedirectRule[];
   /** Security rules of every site. New rules get 600, 601, … */
   securityRules: SecurityRule[];
+  /** Certificates of each domain, by domain ID. New certificates get 700, 701, … */
+  certificates: Record<number, Certificate[]>;
   /** Statuses a new site goes through, one per read. */
   newSiteStatuses: string[];
   /** Statuses a new database goes through, one per read. */
@@ -283,6 +309,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     deployScript: "",
     redirects: [],
     securityRules: [],
+    certificates: {},
     newSiteStatuses: ["installed"],
     newDatabaseStatuses: ["installed"],
     newUserStatuses: ["installed"],
@@ -293,6 +320,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
   let createdUsers = 0;
   let createdRedirects = 0;
   let createdSecurityRules = 0;
+  let createdCertificates = 0;
   const stamp = { status: "installed", created_at: "", updated_at: "" };
 
   const client = {
@@ -333,6 +361,12 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       }
       if ((match = /^\/orgs\/org\/servers\/300\/sites\/(\d+)\/load-balancing-nodes$/.exec(path))) {
         return list("loadBalancingNodes", state.nodes[Number(match[1])] ?? []);
+      }
+      if (
+        (match = /^\/orgs\/org\/servers\/123\/sites\/\d+\/domains\/(\d+)\/certificates$/.exec(path))
+      ) {
+        const items = state.certificates[Number(match[1])] ?? [];
+        return { data: list("certificates", items).data };
       }
       if ((match = /^\/orgs\/org\/servers\/123\/sites\/(\d+)\/domains\/\d+\/nginx$/.exec(path))) {
         const legacy = state.legacySites.includes(Number(match[1]));
@@ -473,6 +507,30 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
         );
         state.securityRules.push(created);
         return doc("securityRules", created);
+      }
+      const certificates =
+        /^\/orgs\/org\/servers\/123\/sites\/\d+\/domains\/(\d+)\/certificates$/.exec(url);
+      if (certificates) {
+        const created = certificate(700 + createdCertificates++, {
+          type: String(body.type),
+          request_status: "verifying",
+          status: "installing",
+          active: false,
+        });
+        const domainId = Number(certificates[1]);
+        state.certificates[domainId] = [...(state.certificates[domainId] ?? []), created];
+        return doc("certificates", created);
+      }
+      const action =
+        /^\/orgs\/org\/servers\/123\/sites\/\d+\/domains\/(\d+)\/certificates\/(\d+)\/actions$/.exec(
+          url,
+        );
+      if (action) {
+        const found = state.certificates[Number(action[1])].find(
+          (c) => c.id === Number(action[2]),
+        )!;
+        found.active = body.action === "enable";
+        return null;
       }
       if (url === "/orgs/org/servers/123/background-processes") {
         return doc("backgroundProcesses", daemon(90, String(body.command), String(body.directory)));

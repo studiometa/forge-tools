@@ -470,6 +470,9 @@ describe("site.schema.json", () => {
     expect(schema.properties.repository.properties.provider.enum).toEqual(
       SiteFileSchema.entries.repository.wrapped.entries.provider.options,
     );
+    expect(schema.properties.certificate.enum).toEqual(
+      SiteFileSchema.entries.certificate.wrapped.options,
+    );
     expect(schema.properties.redirects.items.properties.type.enum).toEqual(
       RedirectSchema.entries.type.options,
     );

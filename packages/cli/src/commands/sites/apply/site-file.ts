@@ -74,6 +74,9 @@ export const ScheduledJobSchema = v.pipe(
   ),
 );
 
+/** The certificates that apply can create for the domains of a site. */
+export const CERTIFICATE_TYPES = ["letsencrypt"] as const;
+
 /** `redirect` answers 302, `permanent` 301. */
 export const REDIRECT_TYPES = ["redirect", "permanent"] as const;
 
@@ -259,6 +262,7 @@ export const SiteFileSchema = v.strictObject({
   deployScript: v.optional(DeployScriptSchema),
   redirects: v.optional(RedirectListSchema),
   securityRules: v.optional(SecurityRuleListSchema),
+  certificate: v.optional(v.picklist(CERTIFICATE_TYPES)),
   pushToDeploy: v.optional(v.boolean()),
   deploymentRetention: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
   workers: v.optional(v.array(WorkerSchema)),

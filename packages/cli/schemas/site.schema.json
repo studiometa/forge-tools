@@ -229,6 +229,10 @@
         }
       }
     },
+    "certificate": {
+      "description": "Certificate of each domain of the file (domain and aliases): keep an active one, activate an installed one, request one when the domain has none. A failed request is requested again only with --force.",
+      "enum": ["letsencrypt"]
+    },
     "pushToDeploy": {
       "description": "Push to deploy: Forge deploys the site when the branch of the repository receives a push.",
       "type": "boolean"
