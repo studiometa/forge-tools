@@ -10,12 +10,13 @@ import {
   formatEnvValue,
   generatePassword,
   readRemoteState,
+  securityCredentials,
   resolveApplyServer,
   setEnvValues,
 } from "./apply.ts";
 import type { Change } from "./plan.ts";
 import type { SiteFile } from "./site-file.ts";
-import { daemon, fakeForge, job, redirect, site } from "./test-fixtures.ts";
+import { daemon, fakeForge, job, redirect, securityRule, site } from "./test-fixtures.ts";
 
 const A = "/home/forge/a.example.com";
 const sibling = site(457, "a.example.com-staging");
@@ -1233,5 +1234,110 @@ describe("applySiteFile with redirects", () => {
     await expect(applySiteFile(redirectFile, "123", ctx)).rejects.toThrow(
       "Redirect /a → /new-a is not on Forge after its creation",
     );
+  });
+});
+
+describe("applySiteFile with security rules", () => {
+  const securityFile: SiteFile = {
+    server: 123,
+    domain: "a.example.com",
+    securityRules: [
+      {
+        name: "staging",
+        credentials: [{ username: "client", password: "{{ CLIENT_PASSWORD }}" }],
+      },
+      { name: "admin", path: "/admin", credentials: [{ username: "a", password: "x-{{ A }}" }] },
+    ],
+  };
+  const env = { CLIENT_PASSWORD: "secret", A: "b" };
+
+  it("creates and updates with the passwords of the environment, then deletes", async () => {
+    const { ctx, calls, state } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      securityRules: [securityRule(2, "admin"), securityRule(3, "old")],
+    });
+    await applySiteFile(securityFile, "123", ctx, { env });
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/456/security-rules",
+        { name: "staging", credentials: [{ username: "client", password: "secret" }] },
+      ],
+      [
+        "PUT",
+        "/orgs/org/servers/123/sites/456/security-rules/2",
+        { name: "admin", path: "/admin", credentials: [{ username: "a", password: "x-b" }] },
+      ],
+      ["DELETE", "/orgs/org/servers/123/sites/456/security-rules/3"],
+    ]);
+    expect(state.securityRules.map((rule) => [rule.name, rule.path])).toEqual([
+      ["admin", "/admin"],
+      ["staging", null],
+    ]);
+  });
+
+  it("sets the credentials of matching rules again with force", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      securityRules: [securityRule(1, "staging"), securityRule(2, "admin", "/admin")],
+    });
+    await applySiteFile(securityFile, "123", ctx, { env });
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([]);
+
+    await applySiteFile(securityFile, "123", ctx, { env, force: true });
+    expect(calls.filter(([method]) => method !== "GET").map(([m, url]) => `${m} ${url}`)).toEqual([
+      "PUT /orgs/org/servers/123/sites/456/security-rules/1",
+      "PUT /orgs/org/servers/123/sites/456/security-rules/2",
+    ]);
+  });
+
+  it("stops before any change when a password variable is missing or empty", async () => {
+    const { ctx, calls } = fakeForge({ sites: [site(456, "a.example.com")], env: "" });
+    await expect(
+      applySiteFile({ ...securityFile, env: { APP_ENV: "production" } }, "123", ctx, {
+        env: { CLIENT_PASSWORD: "" },
+      }),
+    ).rejects.toThrow(
+      "Missing environment variables for the passwords of the security rules: CLIENT_PASSWORD, A",
+    );
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([]);
+  });
+
+  it("creates the rules of a new site once Forge installs it", async () => {
+    const { ctx, calls } = fakeForge();
+    await applySiteFile({ ...securityFile, type: "php" }, "123", ctx, { env });
+
+    expect(calls.filter(([method]) => method !== "GET").map(([m, url]) => `${m} ${url}`)).toEqual([
+      "POST /orgs/org/servers/123/sites",
+      "POST /orgs/org/servers/123/sites/999/security-rules",
+      "POST /orgs/org/servers/123/sites/999/security-rules",
+    ]);
+  });
+
+  it("reads the process environment by default", async () => {
+    vi.stubEnv("FORGE_TEST_PASSWORD", "from-process");
+    const { ctx, calls } = fakeForge({ sites: [site(456, "a.example.com")] });
+    await applySiteFile(
+      {
+        server: 123,
+        domain: "a.example.com",
+        securityRules: [
+          { name: "x", credentials: [{ username: "u", password: "{{FORGE_TEST_PASSWORD}}" }] },
+        ],
+      },
+      "123",
+      ctx,
+    );
+    vi.unstubAllEnvs();
+    expect(calls.at(-1)?.[2]).toEqual({
+      name: "x",
+      credentials: [{ username: "u", password: "from-process" }],
+    });
+  });
+
+  it("renders only the rules that the plan creates or updates", () => {
+    const credentials = securityCredentials(securityFile, { changes: [], warnings: [] }, {});
+    expect(credentials.size).toBe(0);
   });
 });

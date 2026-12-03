@@ -101,6 +101,51 @@ export const RedirectListSchema = v.pipe(
   }),
 );
 
+/**
+ * A password of a security rule: a template whose variables are environment variables of the
+ * shell that runs apply, e.g. `{{ BASIC_AUTH_PASSWORD }}`, so the password stays out of the file.
+ */
+const passwordTemplate = v.pipe(
+  text,
+  v.check(
+    (password) => templateVariables(password).length > 0,
+    "password must use an environment variable, e.g. {{ BASIC_AUTH_PASSWORD }}",
+  ),
+  v.check(
+    (password) =>
+      templateVariables(password).every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)),
+    "password has a variable that is not an environment variable name",
+  ),
+);
+
+export const SecurityRuleSchema = v.strictObject({
+  name: text,
+  path: v.optional(text),
+  credentials: v.pipe(
+    v.array(
+      v.strictObject({
+        username: v.pipe(text, v.maxLength(50)),
+        password: passwordTemplate,
+      }),
+    ),
+    v.minLength(1),
+    v.check(
+      (credentials) =>
+        new Set(credentials.map((item) => item.username)).size === credentials.length,
+      "two credentials have the same username",
+    ),
+  ),
+});
+
+/** Security rules (HTTP basic authentication), each with its own name. */
+export const SecurityRuleListSchema = v.pipe(
+  v.array(SecurityRuleSchema),
+  v.check(
+    (rules) => new Set(rules.map((rule) => rule.name)).size === rules.length,
+    "two security rules have the same name",
+  ),
+);
+
 const envName = v.pipe(
   v.string(),
   v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "invalid .env variable name"),
@@ -213,6 +258,7 @@ export const SiteFileSchema = v.strictObject({
   nginx: v.optional(text),
   deployScript: v.optional(DeployScriptSchema),
   redirects: v.optional(RedirectListSchema),
+  securityRules: v.optional(SecurityRuleListSchema),
   pushToDeploy: v.optional(v.boolean()),
   deploymentRetention: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
   workers: v.optional(v.array(WorkerSchema)),
@@ -227,6 +273,7 @@ export type WorkerDeclaration = v.InferOutput<typeof WorkerSchema>;
 export type ScheduledJobDeclaration = v.InferOutput<typeof ScheduledJobSchema>;
 export type DatabaseDeclaration = v.InferOutput<typeof DatabaseSchema>;
 export type RedirectDeclaration = v.InferOutput<typeof RedirectSchema>;
+export type SecurityRuleDeclaration = v.InferOutput<typeof SecurityRuleSchema>;
 
 /** The databases of a site file, one or several, in the order of the file. */
 export function siteDatabases(file: Pick<SiteFileData, "database">): DatabaseDeclaration[] {

@@ -9,6 +9,7 @@ import type {
   DatabaseUserAttributes,
   DomainAttributes,
   RedirectRuleAttributes,
+  SecurityRuleAttributes,
   ScheduledJobAttributes,
   SiteAttributes,
 } from "@studiometa/forge-api";
@@ -47,6 +48,7 @@ export type Database = DatabaseAttributes & { id: number };
 export type DatabaseUser = DatabaseUserAttributes & { id: number };
 export type Domain = DomainAttributes & { id: number };
 export type RedirectRule = RedirectRuleAttributes & { id: number };
+export type SecurityRule = SecurityRuleAttributes & { id: number };
 
 /** Shown in place of a generated password. */
 export const GENERATED = "<generated>";
@@ -90,9 +92,16 @@ export interface RemoteState {
   deployScript?: string | null;
   /** Redirect rules of the site, in their order; empty when the site does not exist. */
   redirects?: RedirectRule[];
+  /** Security rules of the site; empty when the site does not exist. */
+  securityRules?: SecurityRule[];
 }
 
 export interface PlanOptions {
+  /**
+   * Set the credentials of every declared security rule, even when the rule matches: Forge
+   * never returns them, so the plan cannot compare them.
+   */
+  force?: boolean;
   /**
    * The rendered variables of the deploy script. Without them (`--check`), the plan compares the
    * deploy script without its variables, whose values change with each deployment.
@@ -185,6 +194,17 @@ export type Change =
   | { action: "delete-redirect"; id: number; from: string; to: string; type: string }
   /** The `from` of each redirect rule, in the order of the file. */
   | { action: "reorder-redirects"; order: string[] }
+  /** Passwords never show: a change of a security rule lists the usernames only. */
+  | { action: "create-security-rule"; name: string; path: string | null; usernames: string[] }
+  | {
+      action: "update-security-rule";
+      id: number;
+      name: string;
+      from: string | null;
+      to: string | null;
+      usernames: string[];
+    }
+  | { action: "delete-security-rule"; id: number; name: string; path: string | null }
   | {
       action: "delete-job";
       id: number;
@@ -580,6 +600,56 @@ function planRedirects(file: SiteFile, state: RemoteState, changes: Change[]): v
   }
 }
 
+/** The path of a security rule: none and `/` both protect the whole site. */
+function securityPath(path: string | null | undefined): string | null {
+  return path && path !== "/" ? path : null;
+}
+
+/**
+ * Plan the security rules, matched by name: create the missing ones, update the path, delete
+ * the ones that the file does not declare. Forge never returns the credentials: `force` sets
+ * them again on every declared rule.
+ */
+function planSecurityRules(
+  file: SiteFile,
+  state: RemoteState,
+  options: PlanOptions,
+  changes: Change[],
+): void {
+  if (!file.securityRules) return;
+  const existing = (state.securityRules ?? []).filter((rule) => rule.status !== "removing");
+
+  for (const rule of file.securityRules) {
+    const usernames = rule.credentials.map((credential) => credential.username);
+    const path = securityPath(rule.path);
+    const match = existing.find((item) => item.name === rule.name);
+    if (!match) {
+      changes.push({ action: "create-security-rule", name: rule.name, path, usernames });
+    } else if (options.force || securityPath(match.path) !== path) {
+      changes.push({
+        action: "update-security-rule",
+        id: match.id,
+        name: rule.name,
+        from: match.path,
+        to: path,
+        usernames,
+      });
+    }
+  }
+
+  const declared = new Set(file.securityRules.map((rule) => rule.name));
+  for (const rule of existing) {
+    if (!declared.has(rule.name)) {
+      changes.push({
+        action: "delete-security-rule",
+        id: rule.id,
+        name: rule.name,
+        path: rule.path,
+      });
+    }
+  }
+}
+
 function describeOwnership(ownership: Ownership): string {
   return ownership === "ambiguous" ? "its owner is not certain" : "it runs as root";
 }
@@ -756,8 +826,9 @@ function planSchedule(
 
 /**
  * Compare the site file with the state of Forge. Keys that the file does not have are not
- * compared. The plan creates and updates what differs, and deletes only the workers and
- * scheduled jobs that surely belong to the site and that the file does not declare.
+ * compared. The plan creates and updates what differs, and deletes only what the file does not
+ * declare and surely belongs to the site: workers, scheduled jobs, redirect rules and security
+ * rules.
  */
 export function buildPlan(file: SiteFile, state: RemoteState, options: PlanOptions = {}): Plan {
   const changes: Change[] = [];
@@ -774,6 +845,7 @@ export function buildPlan(file: SiteFile, state: RemoteState, options: PlanOptio
   planNginx(file, state, changes);
   planDeployScript(file, state, options, changes);
   planRedirects(file, state, changes);
+  planSecurityRules(file, state, options, changes);
   planWorkers(file, state, changes, warnings);
   planSchedule(file, state, changes, warnings);
 
@@ -836,6 +908,12 @@ export function describeChange(change: Change): string {
       return `- delete redirect ${change.id}: ${change.from} → ${change.to} (${change.type})`;
     case "reorder-redirects":
       return `~ reorder redirects: ${change.order.join(", ")}`;
+    case "create-security-rule":
+      return `+ create security rule ${change.name} (path: ${quoted(change.path)}, users: ${change.usernames.join(", ")})`;
+    case "update-security-rule":
+      return `~ update security rule ${change.id} ${change.name}: path ${quoted(change.from)} → ${quoted(change.to)}, users: ${change.usernames.join(", ")} (passwords from the environment)`;
+    case "delete-security-rule":
+      return `- delete security rule ${change.id}: ${change.name} (path: ${quoted(change.path)})`;
     case "create-worker":
       return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-worker":

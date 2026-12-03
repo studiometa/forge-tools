@@ -35,12 +35,14 @@ ${colors.bold("OPTIONS:")}
 ${colors.bold("forge sites apply")} - Make a site match a site file
 
 ${colors.bold("USAGE:")}
-  forge sites apply --file <site.json> [--check] [options]
+  forge sites apply --file <site.json> [--check] [--force] [options]
 
 ${colors.bold("OPTIONS:")}
   --file <path>       Site file (required), e.g. config/forge/production/site.json
   --check             Print the plan and change nothing: exit 0 when Forge matches,
                       exit 1 when it differs, another code on error
+  --force             Also set the credentials of every declared security rule
+                      (Forge never returns them, so apply cannot compare them)
   -f, --format <fmt>  Output format: json, human
 
 ${colors.bold("SITE FILE:")}
@@ -71,6 +73,11 @@ ${colors.bold("SITE FILE:")}
     redirects [{ from, to, type }]        Redirect rules in order (type redirect or
                                           permanent): create missing ones, delete the
                                           others ([] deletes all), then reorder
+    securityRules [{ name, path,          HTTP basic authentication, matched by name:
+      credentials: [{ username,           create missing ones, update the path, delete
+      password }] }]                      the others ([] deletes all). Each password
+                                          uses environment variables, e.g.
+                                          {{ BASIC_AUTH_PASSWORD }}
     pushToDeploy                          true or false: deploy on a push to the branch
     deploymentRetention                   Releases to keep (1 to 100), zero-downtime sites only
     workers, schedule                     Create missing ones, delete the ones of the site

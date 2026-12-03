@@ -140,6 +140,7 @@ forge sites list --server <id>              # List sites on a server
 forge sites get <site_id> --server <id>     # Get site details
 forge sites apply --file site.json --check  # Print the plan, change nothing
 forge sites apply --file site.json          # Make the site match the file
+forge sites apply --file site.json --force  # Also set the passwords of the security rules again
 ```
 
 #### Declare a site in a file with `sites apply`
@@ -189,6 +190,7 @@ forge sites apply --file site.json          # Make the site match the file
 | `database`                                  | Create the database and the user when they are missing. A new user gets a random password, written only into the site `.env` (`DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, see below). An array declares several databases (see below)                                                                                             |
 | `env`                                       | On a new site, write the whole `.env` (see below). On an existing site, add the missing keys. A key with another value on Forge is reported, never overwritten                                                                                                                                                                     |
 | `deployScript`                              | Deploy script file, relative to the site file, or `{ "file", "env" }` to write variables at the top of the script (see below). Written when it differs from Forge. CRLF and the final newline do not count. On a new site, written once Forge installs the site                                                                    |
+| `securityRules`                             | Security rules (HTTP basic authentication), matched by `name`: create the missing ones, update the `path` when it differs, delete the ones that the file does not declare (`[]` deletes all). Passwords come from environment variables (see below)                                                                                |
 | `pushToDeploy`                              | `true` or `false`: Forge deploys the site when the branch receives a push. Create the site with this setting. On an existing site, update it when it differs                                                                                                                                                                       |
 | `deploymentRetention`                       | Number of releases (1 to 100) that Forge keeps. Only for a site with zero-downtime deployments: on another site, the plan warns and `apply` does not change it                                                                                                                                                                     |
 | `nginx`                                     | Nginx file, relative to the site file, with Forge template variables. Rendered for the site and written when it differs from Forge (see below)                                                                                                                                                                                     |
@@ -210,6 +212,19 @@ Forge sets its own `$FORGE_*` variables when it deploys, but it cannot know valu
 ```
 
 These values change with each pipeline: `--check` removes these `export` lines from the script on Forge and compares only the content of the file, so a merge request pipeline stays in sync. `apply` writes the script when the content or a value differs.
+
+Forge never returns the credentials of a security rule, so `apply` compares the name and the path only. Each `password` uses at least one environment variable of the shell that runs `apply`, e.g. a CI variable, so no password is in the file. A file with a literal password is invalid (exit `3`). `apply` renders the passwords only for the rules that it creates or updates, and exits `3` before any change when one of their variables is missing or empty. `--check` needs no variable. The plan shows the usernames, never a password. After a change of a password or a username, run `apply --force` once: it sets the credentials of every declared rule again. `--check --force` shows these updates and exits `1`.
+
+```json
+{
+  "securityRules": [
+    {
+      "name": "staging",
+      "credentials": [{ "username": "client", "password": "{{ BASIC_AUTH_PASSWORD }}" }]
+    }
+  ]
+}
+```
 
 A site that serves `www.example.com` is named by its apex domain, `"domain": "example.com"`, with `"wwwRedirect": "to-www"`: do not declare `www.example.com` as `domain` with `example.com` as an alias.
 
@@ -290,7 +305,7 @@ A worker or a scheduled job matches the file when its command (rendered), direct
 - A worker belongs to the site when its directory is the site path or inside it. Without a directory, its command must use the site path and no other site path, and Forge must associate it with the site.
 - Paths are compared on whole segments: `/home/forge/example.com` does not own `/home/forge/example.com-staging` or `/home/forge/example.com.old`.
 - Workers and scheduled jobs that run as `root` are never deleted, and neither are the ones whose owner is not certain: they are reported as kept.
-- Without the `workers` key, no worker is read or deleted. With `"workers": []`, all the workers of the site are deleted. The same applies to `schedule` and `redirects`.
+- Without the `workers` key, no worker is read or deleted. With `"workers": []`, all the workers of the site are deleted. The same applies to `schedule`, `redirects` and `securityRules`.
 - The site, its aliases, its database and its `.env` keys are never deleted. Only on a site that `apply` creates, the `.env` that Forge copies from `.env.example` is replaced.
 
 Forge does not report the method of a site: it is only in the Nginx upstream file on the load balancer. `apply` sends it with the nodes, so a change of `method` alone needs `--force`. With `--force`, `apply` replaces the nodes and sets the method even when the nodes match. Forge then rewrites the upstream file and reloads Nginx on the load balancer: use `--force` once after a change of `method`, not in every pipeline. `--check --force` shows this change and exits `1`.

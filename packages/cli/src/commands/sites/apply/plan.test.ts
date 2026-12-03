@@ -10,7 +10,7 @@ import {
   siteRoots,
 } from "./plan.ts";
 import type { SiteFile } from "./site-file.ts";
-import { daemon, domain, job, redirect, site } from "./test-fixtures.ts";
+import { daemon, domain, job, redirect, securityRule, site } from "./test-fixtures.ts";
 
 const A = "/home/forge/a.example.com";
 const STAGING = "/home/forge/a.example.com-staging";
@@ -1367,6 +1367,93 @@ describe("buildPlan with redirects", () => {
     );
     expect(plan.changes).toEqual([
       { action: "delete-redirect", id: 1, from: "/a", to: "/new-a", type: "permanent" },
+    ]);
+  });
+});
+
+describe("buildPlan with security rules", () => {
+  const securityFile: SiteFile = {
+    server: "web-1",
+    domain: "a.example.com",
+    securityRules: [
+      {
+        name: "staging",
+        credentials: [
+          { username: "client", password: "{{ CLIENT_PASSWORD }}" },
+          { username: "team", password: "{{ TEAM_PASSWORD }}" },
+        ],
+      },
+      { name: "admin", path: "/admin", credentials: [{ username: "a", password: "{{ A }}" }] },
+    ],
+  };
+
+  it("changes nothing when the names and paths match, whatever the credentials", () => {
+    const plan = buildPlan(
+      securityFile,
+      sharedServer({
+        securityRules: [securityRule(1, "staging", "/"), securityRule(2, "admin", "/admin")],
+      }),
+    );
+    expect(plan).toEqual({ changes: [], warnings: [] });
+  });
+
+  it("creates, updates the path and deletes, and never shows a password", () => {
+    const plan = buildPlan(
+      securityFile,
+      sharedServer({
+        securityRules: [
+          securityRule(2, "admin", "/backend"),
+          securityRule(3, "old"),
+          securityRule(4, "gone", null, { status: "removing" }),
+        ],
+      }),
+    );
+    expect(plan.changes).toEqual([
+      {
+        action: "create-security-rule",
+        name: "staging",
+        path: null,
+        usernames: ["client", "team"],
+      },
+      {
+        action: "update-security-rule",
+        id: 2,
+        name: "admin",
+        from: "/backend",
+        to: "/admin",
+        usernames: ["a"],
+      },
+      { action: "delete-security-rule", id: 3, name: "old", path: null },
+    ]);
+    expect(plan.changes.map(describeChange)).toEqual([
+      "+ create security rule staging (path: (none), users: client, team)",
+      "~ update security rule 2 admin: path /backend → /admin, users: a (passwords from the environment)",
+      "- delete security rule 3: old (path: (none))",
+    ]);
+    expect(JSON.stringify(plan)).not.toContain("PASSWORD");
+  });
+
+  it("updates every declared rule with force, to set the credentials again", () => {
+    const plan = buildPlan(
+      securityFile,
+      sharedServer({
+        securityRules: [securityRule(1, "staging"), securityRule(2, "admin", "/admin")],
+      }),
+      { force: true },
+    );
+    expect(plan.changes.map((change) => change.action)).toEqual([
+      "update-security-rule",
+      "update-security-rule",
+    ]);
+  });
+
+  it("deletes all the rules with []", () => {
+    const plan = buildPlan(
+      { ...securityFile, securityRules: [] },
+      sharedServer({ securityRules: [securityRule(1, "staging")] }),
+    );
+    expect(plan.changes).toEqual([
+      { action: "delete-security-rule", id: 1, name: "staging", path: null },
     ]);
   });
 });
