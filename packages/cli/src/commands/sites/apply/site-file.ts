@@ -11,7 +11,9 @@ import * as v from "valibot";
 
 import { ValidationError } from "../../../errors.ts";
 import { assertCommandTemplate } from "./command-template.ts";
+import { deployScriptPath } from "./deploy-script.ts";
 import { assertNginxTemplate } from "./nginx.ts";
+import { templateVariables } from "./template.ts";
 
 /** URL of the JSON Schema of the site file, published with the package. */
 export const SITE_FILE_SCHEMA_URL =
@@ -76,6 +78,30 @@ const envName = v.pipe(
   v.string(),
   v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "invalid .env variable name"),
 );
+
+/**
+ * The deploy script: a file, or a file and the variables that apply writes at its top. A value
+ * uses environment variables of the shell, e.g. `{{ CI_COMMIT_SHA }}`.
+ */
+export const DeployScriptSchema = v.union([
+  text,
+  v.strictObject({
+    file: text,
+    env: v.optional(
+      v.record(
+        envName,
+        v.pipe(
+          v.string(),
+          v.check(
+            (value) =>
+              templateVariables(value).every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)),
+            "a deploy script variable uses a variable that is not an environment variable name",
+          ),
+        ),
+      ),
+    ),
+  }),
+]);
 
 /** The .env keys that a new database user gets. Default: the Laravel names. */
 export const DatabaseEnvSchema = v.pipe(
@@ -158,7 +184,7 @@ export const SiteFileSchema = v.strictObject({
   ),
   env: v.optional(v.record(envName, v.union([v.string(), v.number(), v.boolean()]))),
   nginx: v.optional(text),
-  deployScript: v.optional(text),
+  deployScript: v.optional(DeployScriptSchema),
   pushToDeploy: v.optional(v.boolean()),
   deploymentRetention: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
   workers: v.optional(v.array(WorkerSchema)),
@@ -240,8 +266,9 @@ export function readSiteFile(path: string): SiteFile {
     }
     assertNginxTemplate(file.nginxTemplate, nginxPath);
   }
-  if (file.deployScript) {
-    const scriptPath = resolve(dirname(path), file.deployScript);
+  const deployScript = deployScriptPath(file);
+  if (deployScript) {
+    const scriptPath = resolve(dirname(path), deployScript);
     try {
       file.deployScriptContent = readFileSync(scriptPath, "utf8");
     } catch (error) {

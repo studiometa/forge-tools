@@ -1253,6 +1253,30 @@ describe("buildPlan with a deploy script", () => {
     expect(describeChange(plan.changes[0])).toMatch(/^~ update deploy script:\n/);
   });
 
+  it("ignores the variables of the deploy script with --check, and compares them in apply", () => {
+    const withVariables: SiteFile = {
+      ...scriptFile,
+      deployScript: { file: "deploy.sh", env: { COMMIT: "{{ CI_COMMIT_SHA }}" } },
+    };
+    const state = sharedServer({
+      deployScript: "export COMMIT='old'\ncd $FORGE_SITE_PATH\ngit pull\n",
+    });
+
+    expect(buildPlan(withVariables, state)).toEqual({ changes: [], warnings: [] });
+    expect(buildPlan(withVariables, state, { deployVariables: [["COMMIT", "old"]] })).toEqual({
+      changes: [],
+      warnings: [],
+    });
+    expect(
+      buildPlan(withVariables, state, { deployVariables: [["COMMIT", "new"]] }).changes,
+    ).toEqual([
+      {
+        action: "update-deploy-script",
+        diff: expect.stringContaining("+export COMMIT='new'"),
+      },
+    ]);
+  });
+
   it("does not compare the script when the file has none", () => {
     const plan = buildPlan({ server: "web-1", domain: "a.example.com" }, sharedServer());
     expect(plan.changes).toEqual([]);

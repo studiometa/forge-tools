@@ -40,11 +40,13 @@ import type { CliExecutorContext } from "../../../context.ts";
 import { CliError, ValidationError } from "../../../errors.ts";
 import { unifiedDiff } from "../../../utils/drift.ts";
 import { matchServerId } from "../../../utils/resolve.ts";
+import { renderDeployVariables, withDeployVariables } from "./deploy-script.ts";
 import { needsServer, renderNginx } from "./nginx.ts";
 import {
   type Change,
   type Domain,
   type Plan,
+  type PlanOptions,
   type RemoteState,
   type Site,
   buildPlan,
@@ -259,6 +261,8 @@ export interface ApplyOptions {
   onChange?: (change: Change) => void;
   /** Generate a password; injectable for tests. */
   generatePassword?: () => string;
+  /** Environment variables for the variables of the deploy script; default `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 /** Forge clones the repository with the key of the server: the git host must accept it. */
@@ -436,6 +440,7 @@ async function applyChanges(
   serverId: string,
   site: Site,
   generatedEnv: Map<string, string>,
+  planOptions: Required<PlanOptions>,
   ctx: CliExecutorContext,
   options: ApplyOptions,
   newSiteEnv?: Change,
@@ -494,7 +499,13 @@ async function applyChanges(
         break;
       case "update-deploy-script":
         options.onChange?.(change);
-        await updateDeploymentScript({ ...params, content: file.deployScriptContent! }, ctx);
+        await updateDeploymentScript(
+          {
+            ...params,
+            content: withDeployVariables(file.deployScriptContent!, planOptions.deployVariables),
+          },
+          ctx,
+        );
         break;
       case "add-env":
         for (const key of change.keys) env.set(key, String(file.env?.[key]));
@@ -591,7 +602,10 @@ export async function applySiteFile(
   options: ApplyOptions = {},
 ): Promise<Plan> {
   let state = await readRemoteState(file, serverId, ctx);
-  const firstPlan = buildPlan(file, state);
+  const planOptions = {
+    deployVariables: renderDeployVariables(file, options.env ?? process.env),
+  };
+  const firstPlan = buildPlan(file, state, planOptions);
   let plan = firstPlan;
   let generatedEnv = new Map<string, string>();
 
@@ -626,7 +640,7 @@ export async function applySiteFile(
     );
     await waitForSite(file, serverId, String(created.data.id), ctx, options);
     state = await readRemoteState(file, serverId, ctx);
-    plan = buildPlan(file, state);
+    plan = buildPlan(file, state, planOptions);
   }
 
   const site = state.site;
@@ -636,6 +650,17 @@ export async function applySiteFile(
   const newSiteEnv = createSiteChange
     ? firstPlan.changes.find((change) => change.action === "add-env" && change.replace)
     : undefined;
-  await applyChanges(file, plan, state, serverId, site, generatedEnv, ctx, options, newSiteEnv);
+  await applyChanges(
+    file,
+    plan,
+    state,
+    serverId,
+    site,
+    generatedEnv,
+    planOptions,
+    ctx,
+    options,
+    newSiteEnv,
+  );
   return firstPlan;
 }
