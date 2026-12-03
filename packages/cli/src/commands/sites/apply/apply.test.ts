@@ -1023,6 +1023,27 @@ describe("applySiteFile with an Nginx file", () => {
     expect(state.nginx).toBe("server_name www.example.com example.com;");
   });
 
+  it("does not write the file when it still matches after a new alias", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "www.example.com")],
+      nginx: "root /home/forge/www.example.com/public;",
+    });
+    await applySiteFile(
+      {
+        server: 123,
+        domain: "www.example.com",
+        aliases: ["example.com"],
+        nginxTemplate: "root {{ PATH }};",
+      },
+      "123",
+      ctx,
+    );
+
+    expect(calls.filter(([method]) => method !== "GET").map(([m, url]) => `${m} ${url}`)).toEqual([
+      "POST /orgs/org/servers/123/sites/456/domains",
+    ]);
+  });
+
   it("does not read the site again when nothing changes", async () => {
     const { ctx, calls } = fakeForge({ sites: [site(456, "a.example.com")] });
     await applySiteFile(
