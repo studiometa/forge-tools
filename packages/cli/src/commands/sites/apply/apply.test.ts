@@ -1423,6 +1423,24 @@ describe("applySiteFile with a certificate", () => {
     ]);
   });
 
+  it("activates installed certificates without reading the domains again", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      domains: { 456: ["b.example.com"] },
+      certificates: { 456: [certificate(1, { active: false })], 45600: [certificate(2)] },
+    });
+    await applySiteFile(certificateFile, "123", ctx);
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/456/domains/456/certificates/1/actions",
+        { action: "enable" },
+      ],
+    ]);
+    expect(calls.filter(([, url]) => url.endsWith("/domains"))).toHaveLength(1);
+  });
+
   it("requests the certificates of a new site once Forge installs it", async () => {
     const { ctx, calls } = fakeForge();
     const plan = await applySiteFile({ ...certificateFile, type: "php" }, "123", ctx);
