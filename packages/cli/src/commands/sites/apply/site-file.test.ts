@@ -15,6 +15,7 @@ import {
   SITE_FILE_SCHEMA_URL,
   DatabaseEnvSchema,
   DatabaseSchema,
+  DeployScriptSchema,
   SiteFileSchema,
   ScheduledJobSchema,
   WorkerSchema,
@@ -268,6 +269,54 @@ describe("readSiteFile", () => {
     );
   });
 
+  it("reads the deploy script next to the site file", () => {
+    vi.mocked(readFileSync).mockImplementation((path) =>
+      String(path).endsWith("site.json")
+        ? JSON.stringify({ ...example, deployScript: "deploy.sh" })
+        : "git pull\n",
+    );
+    const file = readSiteFile("config/forge/production/site.json");
+    expect(file.deployScriptContent).toBe("git pull\n");
+    expect(readFileSync).toHaveBeenLastCalledWith(
+      resolve("config/forge/production/deploy.sh"),
+      "utf8",
+    );
+  });
+
+  it("reads the file of a deploy script with variables", () => {
+    vi.mocked(readFileSync).mockImplementation((path) =>
+      String(path).endsWith("site.json")
+        ? JSON.stringify({
+            ...example,
+            deployScript: { file: "../deploy.sh", env: { COMMIT: "{{ CI_COMMIT_SHA }}" } },
+          })
+        : "git pull\n",
+    );
+    expect(readSiteFile("config/forge/production/site.json").deployScriptContent).toBe(
+      "git pull\n",
+    );
+    expect(readFileSync).toHaveBeenLastCalledWith(resolve("config/forge/deploy.sh"), "utf8");
+  });
+
+  it("refuses a deploy script variable that is not an environment variable", () => {
+    const parse = (env: unknown) => () =>
+      parseSiteFile({ ...example, deployScript: { file: "deploy.sh", env } });
+    expect(parse({ COMMIT: "{{ ci-sha }}" })).toThrow(ValidationError);
+    expect(parse({ "not-a-name": "x" })).toThrow(ValidationError);
+    expect(parse({ STAGE: "production", COMMIT: "{{ CI_COMMIT_SHA }}" })).not.toThrow();
+  });
+
+  it("reports a missing deploy script", () => {
+    vi.mocked(readFileSync).mockImplementation((path) => {
+      if (String(path).endsWith("site.json"))
+        return JSON.stringify({ ...example, deployScript: "deploy.sh" });
+      throw new Error("ENOENT");
+    });
+    expect(() => readSiteFile("site.json")).toThrow(
+      `Cannot read deploy script ${resolve("deploy.sh")}: ENOENT`,
+    );
+  });
+
   it("reports a missing Nginx file", () => {
     vi.mocked(readFileSync).mockImplementation((path) => {
       if (String(path).endsWith("site.json"))
@@ -347,6 +396,9 @@ describe("site.schema.json", () => {
       keys(SiteFileSchema.entries.repository.wrapped),
     );
     expect(Object.keys(schema.$defs.database.properties).toSorted()).toEqual(keys(DatabaseSchema));
+    expect(Object.keys(schema.properties.deployScript.oneOf[1].properties).toSorted()).toEqual(
+      keys(DeployScriptSchema.options[1]),
+    );
     expect(Object.keys(schema.$defs.database.properties.env.properties).toSorted()).toEqual(
       keys(DatabaseEnvSchema.pipe[0]),
     );

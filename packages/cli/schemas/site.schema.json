@@ -131,6 +131,37 @@
       "type": "string",
       "minLength": 1
     },
+    "deployScript": {
+      "description": "Deploy script file, relative to the site file, or an object with the file and the variables that apply writes at the top of the script. Written when it differs from Forge (CRLF and the final newline do not count).",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": {
+              "description": "Deploy script file, relative to the site file.",
+              "type": "string",
+              "minLength": 1
+            },
+            "env": {
+              "description": "Variables written as export NAME='value' after the #! line. A value can use environment variables of the shell that runs apply, e.g. {{ CI_COMMIT_SHA }}; a missing variable gives an empty value. --check ignores these lines.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
     "pushToDeploy": {
       "description": "Push to deploy: Forge deploys the site when the branch of the repository receives a push.",
       "type": "boolean"

@@ -164,6 +164,7 @@ forge sites apply --file site.json          # Make the site match the file
   "database": { "name": "example", "user": "example" },
   "env": { "APP_ENV": "production" },
   "nginx": "nginx.conf",
+  "deployScript": "deploy.sh",
   "pushToDeploy": true,
   "workers": [
     { "command": "{{ FORGE_PHP }} artisan queue:work database --queue=default", "processes": 4 }
@@ -177,22 +178,36 @@ forge sites apply --file site.json          # Make the site match the file
 }
 ```
 
-| Key                                         | What `apply` does                                                                                                                                                                                                                      |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server`, `domain`                          | Find the server and the site by exact name (never a partial match, with or without `--exact`). `server` can also be an ID                                                                                                              |
-| `type`, `php`, `webDirectory`, `repository` | Create the site when it is missing (`type` is then required) and wait until Forge installs it. On an existing site, update `php`, `webDirectory` and the branch                                                                        |
-| `aliases`                                   | Add the missing aliases. Never remove one                                                                                                                                                                                              |
-| `wwwRedirect`                               | `to-www`, `from-www` or `none`. Create the site with this redirect. On an existing site, update the redirect of the primary domain when it differs. Aliases always get `none`                                                          |
-| `wildcards`                                 | `true` or `false`: "Allow wildcard subdomains" (`*.example.com`). Create the site with this setting. On an existing site, update the primary domain when it differs (see below). Aliases always get `false`                            |
-| `database`                                  | Create the database and the user when they are missing. A new user gets a random password, written only into the site `.env` (`DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, see below). An array declares several databases (see below) |
-| `env`                                       | On a new site, write the whole `.env` (see below). On an existing site, add the missing keys. A key with another value on Forge is reported, never overwritten                                                                         |
-| `pushToDeploy`                              | `true` or `false`: Forge deploys the site when the branch receives a push. Create the site with this setting. On an existing site, update it when it differs                                                                           |
-| `deploymentRetention`                       | Number of releases (1 to 100) that Forge keeps. Only for a site with zero-downtime deployments: on another site, the plan warns and `apply` does not change it                                                                         |
-| `nginx`                                     | Nginx file, relative to the site file, with Forge template variables. Rendered for the site and written when it differs from Forge (see below)                                                                                         |
-| `workers`                                   | Forge background processes of the site. Create the missing ones, delete the ones of the site that the file does not declare. The directory defaults to the site root. Commands and directories use the variables below                 |
-| `schedule`                                  | Forge scheduled jobs of the site (`minutely`, `hourly`, `nightly`, `weekly`, `monthly`, `reboot`, or `custom` with `cron`). Commands use the variables below                                                                           |
+| Key                                         | What `apply` does                                                                                                                                                                                                                                               |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server`, `domain`                          | Find the server and the site by exact name (never a partial match, with or without `--exact`). `server` can also be an ID                                                                                                                                       |
+| `type`, `php`, `webDirectory`, `repository` | Create the site when it is missing (`type` is then required) and wait until Forge installs it. On an existing site, update `php`, `webDirectory` and the branch                                                                                                 |
+| `aliases`                                   | Add the missing aliases. Never remove one                                                                                                                                                                                                                       |
+| `wwwRedirect`                               | `to-www`, `from-www` or `none`. Create the site with this redirect. On an existing site, update the redirect of the primary domain when it differs. Aliases always get `none`                                                                                   |
+| `wildcards`                                 | `true` or `false`: "Allow wildcard subdomains" (`*.example.com`). Create the site with this setting. On an existing site, update the primary domain when it differs (see below). Aliases always get `false`                                                     |
+| `database`                                  | Create the database and the user when they are missing. A new user gets a random password, written only into the site `.env` (`DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, see below). An array declares several databases (see below)                          |
+| `env`                                       | On a new site, write the whole `.env` (see below). On an existing site, add the missing keys. A key with another value on Forge is reported, never overwritten                                                                                                  |
+| `deployScript`                              | Deploy script file, relative to the site file, or `{ "file", "env" }` to write variables at the top of the script (see below). Written when it differs from Forge. CRLF and the final newline do not count. On a new site, written once Forge installs the site |
+| `pushToDeploy`                              | `true` or `false`: Forge deploys the site when the branch receives a push. Create the site with this setting. On an existing site, update it when it differs                                                                                                    |
+| `deploymentRetention`                       | Number of releases (1 to 100) that Forge keeps. Only for a site with zero-downtime deployments: on another site, the plan warns and `apply` does not change it                                                                                                  |
+| `nginx`                                     | Nginx file, relative to the site file, with Forge template variables. Rendered for the site and written when it differs from Forge (see below)                                                                                                                  |
+| `workers`                                   | Forge background processes of the site. Create the missing ones, delete the ones of the site that the file does not declare. The directory defaults to the site root. Commands and directories use the variables below                                          |
+| `schedule`                                  | Forge scheduled jobs of the site (`minutely`, `hourly`, `nightly`, `weekly`, `monthly`, `reboot`, or `custom` with `cron`). Commands use the variables below                                                                                                    |
 
 Forge keeps "Allow wildcard subdomains" in two places. On a site created since October 2025, each domain has the setting and its own Nginx file: `apply` compares and updates the primary domain. On an older site, the setting belongs to the site (`wildcards` in `forge sites get`) and to its one Nginx file, and its domains always report `false`: `apply` compares with the site, and when it differs, it only warns, because the Forge API cannot change it. `apply` tells the two apart by the Nginx file of the primary domain, which is empty on an older site.
+
+Forge sets its own `$FORGE_*` variables when it deploys, but it cannot know values of the pipeline, such as a release version. `deployScript.env` names variables that `apply` writes as `export NAME='value'` after the `#!` line of the script, before the content of the file. A value can use environment variables of the shell that runs `apply` (`{{ NAME }}`). A missing variable gives an empty value:
+
+```json
+{
+  "deployScript": {
+    "file": "../deploy.sh",
+    "env": { "RELEASE_VERSION": "{{ RELEASE_VERSION }}", "COMMIT": "{{ CI_COMMIT_SHA }}" }
+  }
+}
+```
+
+These values change with each pipeline: `--check` removes these `export` lines from the script on Forge and compares only the content of the file, so a merge request pipeline stays in sync. `apply` writes the script when the content or a value differs.
 
 A site that serves `www.example.com` is named by its apex domain, `"domain": "example.com"`, with `"wwwRedirect": "to-www"`: do not declare `www.example.com` as `domain` with `example.com` as an alias.
 

@@ -1220,3 +1220,65 @@ describe("buildPlan with wildcard subdomains", () => {
     expect(plan.changes).toEqual([]);
   });
 });
+
+describe("buildPlan with a deploy script", () => {
+  const scriptFile: SiteFile = {
+    server: "web-1",
+    domain: "a.example.com",
+    deployScript: "deploy.sh",
+    deployScriptContent: "cd $FORGE_SITE_PATH\ngit pull\n",
+  };
+
+  it("writes the script once a new site exists", () => {
+    const plan = buildPlan(scriptFile, { serverId: "123", sites, site: null, deployScript: null });
+    expect(plan.changes.at(-1)).toEqual({ action: "update-deploy-script", diff: null });
+    expect(describeChange(plan.changes.at(-1)!)).toBe(
+      "~ write deploy script (once the site exists)",
+    );
+  });
+
+  it("changes nothing when the script matches, after normalization", () => {
+    const plan = buildPlan(
+      scriptFile,
+      sharedServer({ deployScript: "cd $FORGE_SITE_PATH\r\ngit pull" }),
+    );
+    expect(plan).toEqual({ changes: [], warnings: [] });
+  });
+
+  it("shows the diff from Forge to the file", () => {
+    const plan = buildPlan(scriptFile, sharedServer({ deployScript: "cd $FORGE_SITE_PATH\n" }));
+    expect(plan.changes).toEqual([
+      { action: "update-deploy-script", diff: expect.stringContaining("+git pull") },
+    ]);
+    expect(describeChange(plan.changes[0])).toMatch(/^~ update deploy script:\n/);
+  });
+
+  it("ignores the variables of the deploy script with --check, and compares them in apply", () => {
+    const withVariables: SiteFile = {
+      ...scriptFile,
+      deployScript: { file: "deploy.sh", env: { COMMIT: "{{ CI_COMMIT_SHA }}" } },
+    };
+    const state = sharedServer({
+      deployScript: "export COMMIT='old'\ncd $FORGE_SITE_PATH\ngit pull\n",
+    });
+
+    expect(buildPlan(withVariables, state)).toEqual({ changes: [], warnings: [] });
+    expect(buildPlan(withVariables, state, { deployVariables: [["COMMIT", "old"]] })).toEqual({
+      changes: [],
+      warnings: [],
+    });
+    expect(
+      buildPlan(withVariables, state, { deployVariables: [["COMMIT", "new"]] }).changes,
+    ).toEqual([
+      {
+        action: "update-deploy-script",
+        diff: expect.stringContaining("+export COMMIT='new'"),
+      },
+    ]);
+  });
+
+  it("does not compare the script when the file has none", () => {
+    const plan = buildPlan({ server: "web-1", domain: "a.example.com" }, sharedServer());
+    expect(plan.changes).toEqual([]);
+  });
+});

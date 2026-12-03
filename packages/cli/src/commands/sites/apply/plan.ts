@@ -16,6 +16,12 @@ import { WWW_REDIRECT_TYPES } from "@studiometa/forge-api";
 import { unifiedDiff } from "../../../utils/drift.ts";
 import { parseEnv } from "../../env/env-diff.ts";
 import { hasVariables, renderCommand } from "./command-template.ts";
+import {
+  type DeployVariable,
+  deployVariableNames,
+  withDeployVariables,
+  withoutDeployVariables,
+} from "./deploy-script.ts";
 import { type DatabaseDeclaration, type SiteFile, siteDatabases } from "./site-file.ts";
 import {
   type Ownership,
@@ -73,6 +79,16 @@ export interface RemoteState {
   siteJobIds?: ReadonlySet<number>;
   /** Nginx configuration on Forge and the Nginx file rendered for the site; null when the site does not exist. */
   nginx?: { remote: string; rendered: string } | null;
+  /** Deploy script on Forge; null when the site does not exist. */
+  deployScript?: string | null;
+}
+
+export interface PlanOptions {
+  /**
+   * The rendered variables of the deploy script. Without them (`--check`), the plan compares the
+   * deploy script without its variables, whose values change with each deployment.
+   */
+  deployVariables?: DeployVariable[];
 }
 
 export interface SiteSettings {
@@ -154,6 +170,8 @@ export type Change =
     }
   /** `diff` is null for a site that does not exist yet: the file is rendered once it exists. */
   | { action: "update-nginx"; diff: string | null }
+  /** `diff` is null for a site that does not exist yet. */
+  | { action: "update-deploy-script"; diff: string | null }
   | {
       action: "delete-job";
       id: number;
@@ -482,6 +500,29 @@ function planNginx(file: SiteFile, state: RemoteState, changes: Change[]): void 
   if (diff) changes.push({ action: "update-nginx", diff });
 }
 
+function planDeployScript(
+  file: SiteFile,
+  state: RemoteState,
+  options: PlanOptions,
+  changes: Change[],
+): void {
+  if (file.deployScriptContent === undefined) return;
+  if (state.deployScript === null || state.deployScript === undefined) {
+    changes.push({ action: "update-deploy-script", diff: null });
+    return;
+  }
+  const diff = options.deployVariables
+    ? unifiedDiff(
+        state.deployScript,
+        withDeployVariables(file.deployScriptContent, options.deployVariables),
+      )
+    : unifiedDiff(
+        withoutDeployVariables(state.deployScript, deployVariableNames(file)),
+        file.deployScriptContent,
+      );
+  if (diff) changes.push({ action: "update-deploy-script", diff });
+}
+
 function describeOwnership(ownership: Ownership): string {
   return ownership === "ambiguous" ? "its owner is not certain" : "it runs as root";
 }
@@ -661,7 +702,7 @@ function planSchedule(
  * compared. The plan creates and updates what differs, and deletes only the workers and
  * scheduled jobs that surely belong to the site and that the file does not declare.
  */
-export function buildPlan(file: SiteFile, state: RemoteState): Plan {
+export function buildPlan(file: SiteFile, state: RemoteState, options: PlanOptions = {}): Plan {
   const changes: Change[] = [];
   const warnings: string[] = [];
 
@@ -674,6 +715,7 @@ export function buildPlan(file: SiteFile, state: RemoteState): Plan {
     planEnv(file, state, databaseEnv, changes, warnings);
   }
   planNginx(file, state, changes);
+  planDeployScript(file, state, options, changes);
   planWorkers(file, state, changes, warnings);
   planSchedule(file, state, changes, warnings);
 
@@ -726,6 +768,10 @@ export function describeChange(change: Change): string {
       return change.diff === null
         ? "~ write Nginx configuration (rendered once the site exists)"
         : `~ update Nginx configuration:\n${change.diff}`;
+    case "update-deploy-script":
+      return change.diff === null
+        ? "~ write deploy script (once the site exists)"
+        : `~ update deploy script:\n${change.diff}`;
     case "create-worker":
       return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-worker":
