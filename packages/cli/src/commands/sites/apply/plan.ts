@@ -73,6 +73,8 @@ export interface RemoteState {
   siteJobIds?: ReadonlySet<number>;
   /** Nginx configuration on Forge and the Nginx file rendered for the site; null when the site does not exist. */
   nginx?: { remote: string; rendered: string } | null;
+  /** Deploy script on Forge; null when the site does not exist. */
+  deployScript?: string | null;
 }
 
 export interface SiteSettings {
@@ -154,6 +156,8 @@ export type Change =
     }
   /** `diff` is null for a site that does not exist yet: the file is rendered once it exists. */
   | { action: "update-nginx"; diff: string | null }
+  /** `diff` is null for a site that does not exist yet. */
+  | { action: "update-deploy-script"; diff: string | null }
   | {
       action: "delete-job";
       id: number;
@@ -482,6 +486,16 @@ function planNginx(file: SiteFile, state: RemoteState, changes: Change[]): void 
   if (diff) changes.push({ action: "update-nginx", diff });
 }
 
+function planDeployScript(file: SiteFile, state: RemoteState, changes: Change[]): void {
+  if (file.deployScriptContent === undefined) return;
+  if (state.deployScript === null || state.deployScript === undefined) {
+    changes.push({ action: "update-deploy-script", diff: null });
+    return;
+  }
+  const diff = unifiedDiff(state.deployScript, file.deployScriptContent);
+  if (diff) changes.push({ action: "update-deploy-script", diff });
+}
+
 function describeOwnership(ownership: Ownership): string {
   return ownership === "ambiguous" ? "its owner is not certain" : "it runs as root";
 }
@@ -674,6 +688,7 @@ export function buildPlan(file: SiteFile, state: RemoteState): Plan {
     planEnv(file, state, databaseEnv, changes, warnings);
   }
   planNginx(file, state, changes);
+  planDeployScript(file, state, changes);
   planWorkers(file, state, changes, warnings);
   planSchedule(file, state, changes, warnings);
 
@@ -726,6 +741,10 @@ export function describeChange(change: Change): string {
       return change.diff === null
         ? "~ write Nginx configuration (rendered once the site exists)"
         : `~ update Nginx configuration:\n${change.diff}`;
+    case "update-deploy-script":
+      return change.diff === null
+        ? "~ write deploy script (once the site exists)"
+        : `~ update deploy script:\n${change.diff}`;
     case "create-worker":
       return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-worker":

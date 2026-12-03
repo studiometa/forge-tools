@@ -208,6 +208,8 @@ export interface FakeForge {
   env: string;
   /** Nginx configuration of every site. */
   nginx: string;
+  /** Deploy script of every site. */
+  deployScript: string;
   /** Statuses a new site goes through, one per read. */
   newSiteStatuses: string[];
   /** Statuses a new database goes through, one per read. */
@@ -239,6 +241,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     users: [],
     env: "",
     nginx: "",
+    deployScript: "",
     newSiteStatuses: ["installed"],
     newDatabaseStatuses: ["installed"],
     newUserStatuses: ["installed"],
@@ -308,6 +311,10 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       }
       if ((match = /^\/orgs\/org\/servers\/123\/sites\/(\d+)\/nginx$/.exec(path))) {
         return doc("nginxConfigs", { id: Number(match[1]), content: state.nginx } as never);
+      }
+      if (/^\/orgs\/org\/servers\/123\/sites\/\d+\/deployments\/script$/.test(path)) {
+        const script = { id: 1, content: state.deployScript, auto_source: false };
+        return doc("deploymentScripts", script as never);
       }
       if ((match = /^\/orgs\/org\/sites\/(\d+)$/.exec(path))) {
         const found = [...state.sites, ...state.balancerSites].find(
@@ -415,6 +422,10 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       const url = route(raw);
       if (url.endsWith("/environment")) {
         state.env = String(body.environment);
+        return null;
+      }
+      if (url.endsWith("/deployments/script")) {
+        state.deployScript = String(body.content);
         return null;
       }
       if (url.endsWith("/nginx")) {

@@ -131,6 +131,11 @@
       "type": "string",
       "minLength": 1
     },
+    "deployScript": {
+      "description": "Deploy script file, relative to the site file. Written as it is when it differs from Forge (CRLF and the final newline do not count).",
+      "type": "string",
+      "minLength": 1
+    },
     "pushToDeploy": {
       "description": "Push to deploy: Forge deploys the site when the branch of the repository receives a push.",
       "type": "boolean"

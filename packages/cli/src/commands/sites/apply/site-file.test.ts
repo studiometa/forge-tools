@@ -268,6 +268,31 @@ describe("readSiteFile", () => {
     );
   });
 
+  it("reads the deploy script next to the site file", () => {
+    vi.mocked(readFileSync).mockImplementation((path) =>
+      String(path).endsWith("site.json")
+        ? JSON.stringify({ ...example, deployScript: "deploy.sh" })
+        : "git pull\n",
+    );
+    const file = readSiteFile("config/forge/production/site.json");
+    expect(file.deployScriptContent).toBe("git pull\n");
+    expect(readFileSync).toHaveBeenLastCalledWith(
+      resolve("config/forge/production/deploy.sh"),
+      "utf8",
+    );
+  });
+
+  it("reports a missing deploy script", () => {
+    vi.mocked(readFileSync).mockImplementation((path) => {
+      if (String(path).endsWith("site.json"))
+        return JSON.stringify({ ...example, deployScript: "deploy.sh" });
+      throw new Error("ENOENT");
+    });
+    expect(() => readSiteFile("site.json")).toThrow(
+      `Cannot read deploy script ${resolve("deploy.sh")}: ENOENT`,
+    );
+  });
+
   it("reports a missing Nginx file", () => {
     vi.mocked(readFileSync).mockImplementation((path) => {
       if (String(path).endsWith("site.json"))

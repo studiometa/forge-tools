@@ -158,6 +158,7 @@ export const SiteFileSchema = v.strictObject({
   ),
   env: v.optional(v.record(envName, v.union([v.string(), v.number(), v.boolean()]))),
   nginx: v.optional(text),
+  deployScript: v.optional(text),
   pushToDeploy: v.optional(v.boolean()),
   deploymentRetention: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
   workers: v.optional(v.array(WorkerSchema)),
@@ -166,8 +167,8 @@ export const SiteFileSchema = v.strictObject({
 
 export type SiteFileData = v.InferOutput<typeof SiteFileSchema>;
 
-/** A site file with the content of its Nginx file, when it declares one. */
-export type SiteFile = SiteFileData & { nginxTemplate?: string };
+/** A site file with the content of its Nginx file and of its deploy script, when it declares them. */
+export type SiteFile = SiteFileData & { nginxTemplate?: string; deployScriptContent?: string };
 export type WorkerDeclaration = v.InferOutput<typeof WorkerSchema>;
 export type ScheduledJobDeclaration = v.InferOutput<typeof ScheduledJobSchema>;
 export type DatabaseDeclaration = v.InferOutput<typeof DatabaseSchema>;
@@ -208,8 +209,8 @@ export function parseSiteFile(data: unknown, source = "site file"): SiteFileData
 }
 
 /**
- * Read and validate a site file from disk, with its Nginx file: a relative `nginx` path is
- * read against the folder of the site file.
+ * Read and validate a site file from disk, with its Nginx file and its deploy script: a relative
+ * path is read against the folder of the site file.
  */
 export function readSiteFile(path: string): SiteFile {
   let content: string;
@@ -238,6 +239,18 @@ export function readSiteFile(path: string): SiteFile {
       throw new ValidationError(`Cannot read Nginx file ${nginxPath}: ${reason}`, "nginx");
     }
     assertNginxTemplate(file.nginxTemplate, nginxPath);
+  }
+  if (file.deployScript) {
+    const scriptPath = resolve(dirname(path), file.deployScript);
+    try {
+      file.deployScriptContent = readFileSync(scriptPath, "utf8");
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ValidationError(
+        `Cannot read deploy script ${scriptPath}: ${reason}`,
+        "deployScript",
+      );
+    }
   }
   return file;
 }

@@ -1079,3 +1079,45 @@ describe("fakeForge", () => {
     await expect(client.post("/orgs/org/unknown", {})).rejects.toThrow("Unexpected POST");
   });
 });
+
+describe("applySiteFile with a deploy script", () => {
+  const scriptFile: SiteFile = {
+    server: 123,
+    domain: "a.example.com",
+    deployScript: "deploy.sh",
+    deployScriptContent: "git pull\n",
+  };
+
+  it("writes the script when Forge differs", async () => {
+    const { ctx, calls, state } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      deployScript: "git fetch",
+    });
+    await applySiteFile(scriptFile, "123", ctx);
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      ["PUT", "/orgs/org/servers/123/sites/456/deployments/script", { content: "git pull\n" }],
+    ]);
+    expect(state.deployScript).toBe("git pull\n");
+  });
+
+  it("changes nothing when Forge matches", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      deployScript: "git pull",
+    });
+    await applySiteFile(scriptFile, "123", ctx);
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([]);
+  });
+
+  it("writes the script of a new site once Forge installs it", async () => {
+    const { ctx, calls } = fakeForge({ deployScript: "composer install" });
+    const plan = await applySiteFile({ ...scriptFile, type: "php" }, "123", ctx);
+
+    expect(plan.changes).toContainEqual({ action: "update-deploy-script", diff: null });
+    expect(calls.filter(([method]) => method !== "GET").map(([m, url]) => `${m} ${url}`)).toEqual([
+      "POST /orgs/org/servers/123/sites",
+      "PUT /orgs/org/servers/123/sites/999/deployments/script",
+    ]);
+  });
+});

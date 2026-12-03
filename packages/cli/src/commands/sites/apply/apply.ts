@@ -14,6 +14,7 @@ import {
   deleteDaemon,
   deleteScheduledJob,
   getDatabase,
+  getDeploymentScript,
   getDatabaseUser,
   getEnv,
   getDomainNginxConfig,
@@ -27,6 +28,7 @@ import {
   listScheduledJobs,
   listServers,
   listSites,
+  updateDeploymentScript,
   updateDomain,
   updateEnv,
   updateNginxConfig,
@@ -137,6 +139,12 @@ export async function readRemoteState(
       site && state.domains
         ? await readNginx(file.nginxTemplate, serverId, site, state.domains, ctx)
         : null;
+  }
+
+  if (file.deployScriptContent !== undefined) {
+    state.deployScript = siteId
+      ? (await getDeploymentScript({ server_id: serverId, site_id: siteId }, ctx)).data
+      : null;
   }
 
   if (file.schedule) {
@@ -483,6 +491,10 @@ async function applyChanges(
           },
           ctx,
         );
+        break;
+      case "update-deploy-script":
+        options.onChange?.(change);
+        await updateDeploymentScript({ ...params, content: file.deployScriptContent! }, ctx);
         break;
       case "add-env":
         for (const key of change.keys) env.set(key, String(file.env?.[key]));

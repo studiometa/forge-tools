@@ -64,6 +64,8 @@ ${colors.bold("SITE FILE:")}
                                           template variables such as {{PATH}}, {{SITE_ID}},
                                           {{PROXY_PASS}}: rendered for the site, written
                                           when it differs (an unknown variable exits 3)
+    deployScript                          Deploy script file, relative to the site file:
+                                          written as it is when it differs
     pushToDeploy                          true or false: deploy on a push to the branch
     deploymentRetention                   Releases to keep (1 to 100), zero-downtime sites only
     workers, schedule                     Create missing ones, delete the ones of the site
