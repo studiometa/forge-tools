@@ -13,15 +13,15 @@ import {
 } from "@studiometa/forge-core";
 
 import type { CliExecutorContext } from "../../../context.ts";
-import { ValidationError } from "../../../errors.ts";
+import { ApplyError, ValidationError } from "../../../errors.ts";
 import {
   type ApplyOptions as SiteApplyOptions,
-  ApplyError,
   findSite,
   readDomains,
   resolveApplyServer,
   waitForInstalled,
 } from "../../sites/apply/apply.ts";
+import { applyCertificates, readCertificates } from "../../sites/apply/certificates.ts";
 import type { Site } from "../../sites/apply/plan.ts";
 import type { LoadBalancerFile } from "./balancer-file.ts";
 import {
@@ -111,6 +111,17 @@ export async function readRemoteState(
     domains: domains.map((domain) => domain.name),
     primaryDomain: domains.find((domain) => domain.type === "primary") ?? null,
     target,
+    ...(file.certificate
+      ? {
+          certificates: await readCertificates(
+            [file.domain, ...file.aliases],
+            serverId,
+            site,
+            domains,
+            ctx,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -188,5 +199,6 @@ export async function applyLoadBalancerFile(
       );
     }
   }
+  await applyCertificates(plan.changes, serverId, site, ctx, options.onChange);
   return firstPlan;
 }

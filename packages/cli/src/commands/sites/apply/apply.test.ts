@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { parseEnv } from "../../env/env-diff.ts";
-import { ValidationError } from "../../../errors.ts";
+import { ApplyError, ValidationError } from "../../../errors.ts";
 import {
-  ApplyError,
   applySiteFile,
   assertCanCreateSite,
   findSite,

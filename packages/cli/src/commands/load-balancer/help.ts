@@ -14,12 +14,16 @@ ${colors.bold("OPTIONS:")}
                       exit 1 when it differs, another code on error
   --force             Replace the nodes and set the method even when the nodes match.
                       Needed to change only the method. Forge reloads Nginx on the
-                      load balancer: do not use it in every pipeline
+                      load balancer: do not use it in every pipeline. Also request
+                      again a certificate that failed
   -f, --format <fmt>  Output format: json, human
 
 ${colors.bold("LOAD BALANCER FILE:")}
     server                                Load balancer name (exact match) or ID
     method                                round_robin (default), least_conn or ip_hash
+    certificate                           letsencrypt: request a certificate for each
+                                          domain of the site without one, activate an
+                                          installed one (not in the node site files)
     nodes [{ environment, port, weight, backup, down }]
                                           One node per environment: the site file
                                           <environment>/site.json, next to the load

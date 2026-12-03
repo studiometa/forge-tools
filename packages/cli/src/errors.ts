@@ -84,6 +84,12 @@ export class ValidationError extends CliError {
 
 // ── API Errors ───────────────────────────────────────
 
+/** Error of `apply` that is not a validation error, e.g. a site that never gets installed. */
+export class ApplyError extends CliError {
+  readonly code = "APPLY_ERROR";
+  readonly isRecoverable = false;
+}
+
 export class ApiError extends CliError {
   readonly code = "API_ERROR";
   readonly isRecoverable: boolean;

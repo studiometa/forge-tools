@@ -330,7 +330,7 @@ An [agent skill](https://agentskills.io) for site files and load balancer files 
 ```bash
 forge load-balancer apply --file load-balancer.json --check  # Print the plan, change nothing
 forge load-balancer apply --file load-balancer.json          # Make the load balancer match the file
-forge load-balancer apply --file load-balancer.json --force  # Also send the nodes and the method when the nodes match
+forge load-balancer apply --file load-balancer.json --force  # Also send the nodes and the method, request failed certificates again
 ```
 
 `load-balancer apply` makes the site of a load balancer match a JSON file kept in the project, `config/forge/load-balancer.json`, next to the site files of `sites apply`. A project has one load balancer. Each node is an environment of the project: the site file `<environment>/site.json`, in the folder of the load balancer file, gives the server and the site of the node. The site of the load balancer gets the `domain`, the `aliases`, the `wildcards` and the `wwwRedirect` of these site files.
@@ -340,6 +340,7 @@ forge load-balancer apply --file load-balancer.json --force  # Also send the nod
   "$schema": "https://unpkg.com/@studiometa/forge-cli/schemas/load-balancer.schema.json",
   "server": "lb-1",
   "method": "round_robin",
+  "certificate": "letsencrypt",
   "nodes": [
     { "environment": "production", "port": 80 },
     { "environment": "production-2", "port": 80, "weight": 2, "backup": true }
@@ -347,20 +348,21 @@ forge load-balancer apply --file load-balancer.json --force  # Also send the nod
 }
 ```
 
-| Key                                        | What `apply` does                                                                                                                                                                 |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server`                                   | The load balancer, by exact name or ID                                                                                                                                            |
-| `method`                                   | `round_robin` (default), `least_conn` or `ip_hash`. Forge does not report the method: `apply` sets it with the nodes, and a different method alone is not a change: use `--force` |
-| `nodes[].environment`                      | Required. The folder of the site file of the node. Two nodes cannot use the same environment                                                                                      |
-| `nodes[].port`, `weight`, `backup`, `down` | Port of the site on its server (default `80`), weight (default `1`), backup node and down node (default `false`)                                                                  |
+| Key                                        | What `apply` does                                                                                                                                                                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server`                                   | The load balancer, by exact name or ID                                                                                                                                                                                                            |
+| `method`                                   | `round_robin` (default), `least_conn` or `ip_hash`. Forge does not report the method: `apply` sets it with the nodes, and a different method alone is not a change: use `--force`                                                                 |
+| `certificate`                              | `letsencrypt`: a certificate for each domain of the site of the load balancer (the `domain` and the `aliases` of the site files), as with `sites apply`. Declare it here, not in the site files of the nodes: the DNS points to the load balancer |
+| `nodes[].environment`                      | Required. The folder of the site file of the node. Two nodes cannot use the same environment                                                                                                                                                      |
+| `nodes[].port`, `weight`, `backup`, `down` | Port of the site on its server (default `80`), weight (default `1`), backup node and down node (default `false`)                                                                                                                                  |
 
 Before any change, `apply` reads the site file of each node with the same validation as `sites apply`. The site files must declare the same `domain`, `aliases`, `wildcards` and `wwwRedirect` (all set to the same value, or all without it), and each site must exist on its server: run `forge sites apply` (or the provision job of the environment) first. Otherwise `--check` and `apply` exit `3`.
 
-The site of the load balancer is the one named `domain` or one of the `aliases`, without case. When two sites match, `apply` exits `3`. When no site matches, `apply` creates it with the nodes and the method, waits until Forge installs it, then adds the aliases and sets the `www` redirect. On an existing site, `apply` replaces the nodes when they differ (in any order), adds the missing aliases (`POST .../domains`, like `sites apply`) and updates the `www` redirect of the primary domain when the site files set `wwwRedirect` and it differs (`PATCH .../domains/{domain}`). It never deletes the site or an alias, and it does not manage the certificate. The DNS points to the load balancer, so a change of node needs no DNS change.
+The site of the load balancer is the one named `domain` or one of the `aliases`, without case. When two sites match, `apply` exits `3`. When no site matches, `apply` creates it with the nodes and the method, waits until Forge installs it, then adds the aliases and sets the `www` redirect. On an existing site, `apply` replaces the nodes when they differ (in any order), adds the missing aliases (`POST .../domains`, like `sites apply`) and updates the `www` redirect of the primary domain when the site files set `wwwRedirect` and it differs (`PATCH .../domains/{domain}`). It never deletes the site or an alias. With `certificate`, it requests the certificates of the domains once the aliases exist; `--force` also requests again a certificate that failed. The plan warns when the site file of a node declares `certificate`. The DNS points to the load balancer, so a change of node needs no DNS change.
 
 To move a site to another server, declare the new server in a new environment, run `sites apply` and deploy it, test it, then change the nodes of the load balancer file.
 
-With `--check`, `apply` prints the plan and changes nothing. It exits `0` when Forge matches the file, `1` when it differs, and another code on an error (`3` for an invalid file). With `--format json`, it prints `{ "inSync": false, "changes": [...] }`.
+With `--check`, `apply` prints the plan and changes nothing. It exits `0` when Forge matches the file, `1` when it differs, and another code on an error (`3` for an invalid file). With `--format json`, it prints `{ "inSync": false, "changes": [...], "warnings": [...] }`.
 
 ### `deployments` (`d`) — Manage deployments
 
