@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { mockListDocument } from "../../test-helpers.ts";
 import { createTestExecutorContext } from "../../context.ts";
@@ -42,5 +42,19 @@ describe("listRedirectRules", () => {
     const result = await listRedirectRules({ server_id: "123", site_id: "456" }, ctx);
 
     expect(result.data).toHaveLength(0);
+  });
+
+  it("follows the next pages", async () => {
+    const first = mockListDocument("redirect-rules", []);
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ ...first, meta: { ...first.meta, next_cursor: "c2" } })
+      .mockResolvedValueOnce(first);
+    const ctx = createTestExecutorContext({ client: { get } as never, organizationSlug: "org" });
+
+    await listRedirectRules({ server_id: "123", site_id: "456" }, ctx);
+
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(decodeURIComponent(get.mock.calls[1][0] as string)).toContain("page[cursor]=c2");
   });
 });

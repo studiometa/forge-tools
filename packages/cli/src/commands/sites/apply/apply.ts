@@ -9,9 +9,11 @@ import {
   createDatabase,
   createDatabaseUser,
   createDomain,
+  createRedirectRule,
   createScheduledJob,
   createSite,
   deleteDaemon,
+  deleteRedirectRule,
   deleteScheduledJob,
   getDatabase,
   getDeploymentScript,
@@ -25,9 +27,11 @@ import {
   listDatabaseUsers,
   listDatabases,
   listDomains,
+  listRedirectRules,
   listScheduledJobs,
   listServers,
   listSites,
+  reorderRedirectRules,
   updateDeploymentScript,
   updateDomain,
   updateEnv,
@@ -49,8 +53,10 @@ import {
   type PlanOptions,
   type RemoteState,
   type Site,
+  activeRedirects,
   buildPlan,
   databaseEnvKeys,
+  redirectKey,
 } from "./plan.ts";
 import { type SiteFile, siteDatabases } from "./site-file.ts";
 
@@ -147,6 +153,12 @@ export async function readRemoteState(
     state.deployScript = siteId
       ? (await getDeploymentScript({ server_id: serverId, site_id: siteId }, ctx)).data
       : null;
+  }
+
+  if (file.redirects) {
+    state.redirects = siteId
+      ? (await listRedirectRules({ server_id: serverId, site_id: siteId }, ctx)).data
+      : [];
   }
 
   if (file.schedule) {
@@ -431,6 +443,60 @@ async function applyNginx(
 }
 
 /**
+ * Delete, then create the redirect rules of the plan, and put the rules of Forge in the order of
+ * the file. The order is read again after the changes: Forge gives the place of a new rule.
+ */
+async function applyRedirects(
+  redirects: NonNullable<SiteFile["redirects"]>,
+  plan: Plan,
+  params: { server_id: string; site_id: string },
+  ctx: CliExecutorContext,
+  options: ApplyOptions,
+): Promise<void> {
+  const changes = plan.changes.filter(
+    (change) =>
+      change.action === "delete-redirect" ||
+      change.action === "create-redirect" ||
+      change.action === "reorder-redirects",
+  );
+  if (changes.length === 0) return;
+
+  // Delete first: Forge could refuse a second rule with the same `from`.
+  for (const change of changes) {
+    if (change.action !== "delete-redirect") continue;
+    options.onChange?.(change);
+    await deleteRedirectRule({ ...params, id: String(change.id) }, ctx);
+  }
+  for (const change of changes) {
+    if (change.action !== "create-redirect") continue;
+    options.onChange?.(change);
+    await createRedirectRule(
+      { ...params, from: change.from, to: change.to, type: change.type },
+      ctx,
+    );
+  }
+
+  const current = activeRedirects((await listRedirectRules(params, ctx)).data);
+  const ids: number[] = [];
+  for (const rule of redirects) {
+    const found = current.find(
+      (item) => !ids.includes(item.id) && redirectKey(item) === redirectKey(rule),
+    );
+    if (!found) {
+      throw new ApplyError(
+        `Redirect ${rule.from} → ${rule.to} is not on Forge after its creation`,
+        ["Run forge sites apply again"],
+      );
+    }
+    ids.push(found.id);
+  }
+  const order = [...ids, ...current.map((rule) => rule.id).filter((id) => !ids.includes(id))];
+  if (order.every((id, index) => id === current[index].id)) return;
+  options.onChange?.({ action: "reorder-redirects", order: redirects.map((rule) => rule.from) });
+  await reorderRedirectRules({ ...params, redirects: order }, ctx);
+}
+
+/**
  * Run the changes of a plan for a site that exists.
  */
 async function applyChanges(
@@ -542,6 +608,10 @@ async function applyChanges(
 
   if (file.nginxTemplate !== undefined) {
     await applyNginx(file.nginxTemplate, plan, serverId, site, state.domains ?? [], ctx, options);
+  }
+
+  if (file.redirects) {
+    await applyRedirects(file.redirects, plan, params, ctx, options);
   }
 
   // Create first, then delete: a changed worker runs again before the old one stops.

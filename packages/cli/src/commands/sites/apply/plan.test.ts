@@ -10,7 +10,7 @@ import {
   siteRoots,
 } from "./plan.ts";
 import type { SiteFile } from "./site-file.ts";
-import { daemon, domain, job, site } from "./test-fixtures.ts";
+import { daemon, domain, job, redirect, site } from "./test-fixtures.ts";
 
 const A = "/home/forge/a.example.com";
 const STAGING = "/home/forge/a.example.com-staging";
@@ -1280,5 +1280,93 @@ describe("buildPlan with a deploy script", () => {
   it("does not compare the script when the file has none", () => {
     const plan = buildPlan({ server: "web-1", domain: "a.example.com" }, sharedServer());
     expect(plan.changes).toEqual([]);
+  });
+});
+
+describe("buildPlan with redirects", () => {
+  const redirects: SiteFile["redirects"] = [
+    { from: "/a", to: "/new-a", type: "permanent" },
+    { from: "/b", to: "/new-b", type: "redirect" },
+  ];
+  const redirectFile: SiteFile = { server: "web-1", domain: "a.example.com", redirects };
+
+  it("changes nothing when the rules match, in order", () => {
+    const plan = buildPlan(
+      redirectFile,
+      sharedServer({
+        redirects: [
+          redirect(1, "/a", "/new-a"),
+          redirect(2, "/b", "/new-b", { type: "redirect" }),
+          redirect(3, "/old", "/x", { status: "removing" }),
+        ],
+      }),
+    );
+    expect(plan).toEqual({ changes: [], warnings: [] });
+  });
+
+  it("creates the missing rules in order on a new site, without reorder", () => {
+    const plan = buildPlan(
+      { ...redirectFile, type: "php" },
+      { serverId: "123", sites, site: null, redirects: [] },
+    );
+    expect(plan.changes.slice(1)).toEqual([
+      { action: "create-redirect", from: "/a", to: "/new-a", type: "permanent" },
+      { action: "create-redirect", from: "/b", to: "/new-b", type: "redirect" },
+    ]);
+  });
+
+  it("deletes a changed rule and the undeclared ones, then creates the new rule", () => {
+    const plan = buildPlan(
+      redirectFile,
+      sharedServer({
+        redirects: [
+          redirect(1, "/a", "/new-a"),
+          redirect(2, "/b", "/old-b", { type: "redirect" }),
+          redirect(3, "/c", "/new-c"),
+        ],
+      }),
+    );
+    expect(plan.changes).toEqual([
+      { action: "delete-redirect", id: 2, from: "/b", to: "/old-b", type: "redirect" },
+      { action: "delete-redirect", id: 3, from: "/c", to: "/new-c", type: "permanent" },
+      { action: "create-redirect", from: "/b", to: "/new-b", type: "redirect" },
+    ]);
+    expect(plan.changes.map(describeChange)).toEqual([
+      "- delete redirect 2: /b → /old-b (redirect)",
+      "- delete redirect 3: /c → /new-c (permanent)",
+      "+ create redirect /b → /new-b (redirect)",
+    ]);
+  });
+
+  it("reorders rules that are in another order", () => {
+    const plan = buildPlan(
+      redirectFile,
+      sharedServer({
+        redirects: [redirect(2, "/b", "/new-b", { type: "redirect" }), redirect(1, "/a", "/new-a")],
+      }),
+    );
+    expect(plan.changes).toEqual([{ action: "reorder-redirects", order: ["/a", "/b"] }]);
+    expect(describeChange(plan.changes[0])).toBe("~ reorder redirects: /a, /b");
+  });
+
+  it("reorders when a new rule goes before a rule that stays", () => {
+    const plan = buildPlan(
+      redirectFile,
+      sharedServer({ redirects: [redirect(2, "/b", "/new-b", { type: "redirect" })] }),
+    );
+    expect(plan.changes).toEqual([
+      { action: "create-redirect", from: "/a", to: "/new-a", type: "permanent" },
+      { action: "reorder-redirects", order: ["/a", "/b"] },
+    ]);
+  });
+
+  it("deletes all the rules with []", () => {
+    const plan = buildPlan(
+      { ...redirectFile, redirects: [] },
+      sharedServer({ redirects: [redirect(1, "/a", "/new-a")] }),
+    );
+    expect(plan.changes).toEqual([
+      { action: "delete-redirect", id: 1, from: "/a", to: "/new-a", type: "permanent" },
+    ]);
   });
 });

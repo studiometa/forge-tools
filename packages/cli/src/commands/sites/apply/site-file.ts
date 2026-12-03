@@ -74,6 +74,33 @@ export const ScheduledJobSchema = v.pipe(
   ),
 );
 
+/** `redirect` answers 302, `permanent` 301. */
+export const REDIRECT_TYPES = ["redirect", "permanent"] as const;
+
+export const RedirectSchema = v.strictObject({
+  from: text,
+  to: text,
+  type: v.picklist(REDIRECT_TYPES),
+});
+
+/** Redirect rules in their order: Nginx uses the first rule that matches. */
+export const RedirectListSchema = v.pipe(
+  v.array(RedirectSchema),
+  v.rawCheck(({ dataset, addIssue }) => {
+    if (!dataset.typed) return;
+    const seen = new Map<string, number>();
+    for (const [index, rule] of dataset.value.entries()) {
+      const other = seen.get(rule.from);
+      if (other !== undefined) {
+        addIssue({
+          message: `redirects[${index}] redirects ${rule.from} again, like redirects[${other}]`,
+        });
+      }
+      seen.set(rule.from, index);
+    }
+  }),
+);
+
 const envName = v.pipe(
   v.string(),
   v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "invalid .env variable name"),
@@ -185,6 +212,7 @@ export const SiteFileSchema = v.strictObject({
   env: v.optional(v.record(envName, v.union([v.string(), v.number(), v.boolean()]))),
   nginx: v.optional(text),
   deployScript: v.optional(DeployScriptSchema),
+  redirects: v.optional(RedirectListSchema),
   pushToDeploy: v.optional(v.boolean()),
   deploymentRetention: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
   workers: v.optional(v.array(WorkerSchema)),
@@ -198,6 +226,7 @@ export type SiteFile = SiteFileData & { nginxTemplate?: string; deployScriptCont
 export type WorkerDeclaration = v.InferOutput<typeof WorkerSchema>;
 export type ScheduledJobDeclaration = v.InferOutput<typeof ScheduledJobSchema>;
 export type DatabaseDeclaration = v.InferOutput<typeof DatabaseSchema>;
+export type RedirectDeclaration = v.InferOutput<typeof RedirectSchema>;
 
 /** The databases of a site file, one or several, in the order of the file. */
 export function siteDatabases(file: Pick<SiteFileData, "database">): DatabaseDeclaration[] {

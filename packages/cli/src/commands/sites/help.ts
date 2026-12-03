@@ -68,6 +68,9 @@ ${colors.bold("SITE FILE:")}
                                           or { file, env }: env values (with {{ VAR }} from
                                           the shell) are written as export lines at the
                                           top; --check ignores these lines
+    redirects [{ from, to, type }]        Redirect rules in order (type redirect or
+                                          permanent): create missing ones, delete the
+                                          others ([] deletes all), then reorder
     pushToDeploy                          true or false: deploy on a push to the branch
     deploymentRetention                   Releases to keep (1 to 100), zero-downtime sites only
     workers, schedule                     Create missing ones, delete the ones of the site
