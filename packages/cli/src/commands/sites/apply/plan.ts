@@ -8,6 +8,7 @@ import type {
   DatabaseAttributes,
   DatabaseUserAttributes,
   DomainAttributes,
+  RedirectRuleAttributes,
   ScheduledJobAttributes,
   SiteAttributes,
 } from "@studiometa/forge-api";
@@ -22,7 +23,12 @@ import {
   withDeployVariables,
   withoutDeployVariables,
 } from "./deploy-script.ts";
-import { type DatabaseDeclaration, type SiteFile, siteDatabases } from "./site-file.ts";
+import {
+  type DatabaseDeclaration,
+  type RedirectDeclaration,
+  type SiteFile,
+  siteDatabases,
+} from "./site-file.ts";
 import {
   type Ownership,
   type SiteRoots,
@@ -40,6 +46,7 @@ export type ScheduledJob = ScheduledJobAttributes & { id: number };
 export type Database = DatabaseAttributes & { id: number };
 export type DatabaseUser = DatabaseUserAttributes & { id: number };
 export type Domain = DomainAttributes & { id: number };
+export type RedirectRule = RedirectRuleAttributes & { id: number };
 
 /** Shown in place of a generated password. */
 export const GENERATED = "<generated>";
@@ -81,6 +88,8 @@ export interface RemoteState {
   nginx?: { remote: string; rendered: string } | null;
   /** Deploy script on Forge; null when the site does not exist. */
   deployScript?: string | null;
+  /** Redirect rules of the site, in their order; empty when the site does not exist. */
+  redirects?: RedirectRule[];
 }
 
 export interface PlanOptions {
@@ -172,6 +181,10 @@ export type Change =
   | { action: "update-nginx"; diff: string | null }
   /** `diff` is null for a site that does not exist yet. */
   | { action: "update-deploy-script"; diff: string | null }
+  | ({ action: "create-redirect" } & RedirectDeclaration)
+  | { action: "delete-redirect"; id: number; from: string; to: string; type: string }
+  /** The `from` of each redirect rule, in the order of the file. */
+  | { action: "reorder-redirects"; order: string[] }
   | {
       action: "delete-job";
       id: number;
@@ -523,6 +536,50 @@ function planDeployScript(
   if (diff) changes.push({ action: "update-deploy-script", diff });
 }
 
+/** A redirect rule with the same key does the same thing. */
+export function redirectKey(rule: { from: string; to: string; type: string }): string {
+  return [rule.from, rule.to, rule.type].join("\n");
+}
+
+/** The redirect rules that Forge keeps: a rule that it is removing does not count. */
+export function activeRedirects(rules: RedirectRule[]): RedirectRule[] {
+  return rules.filter((rule) => rule.status !== "removing");
+}
+
+/**
+ * Plan the redirect rules: delete the ones that the file does not declare, create the missing
+ * ones, and reorder when the rules that stay and the new ones (added at the end) are not in the
+ * order of the file. A changed rule is deleted, then created again.
+ */
+function planRedirects(file: SiteFile, state: RemoteState, changes: Change[]): void {
+  if (!file.redirects) return;
+  const existing = activeRedirects(state.redirects ?? []);
+  const { missing, unmatched } = matchByKey(file.redirects, existing, redirectKey, redirectKey);
+
+  for (const rule of unmatched) {
+    changes.push({
+      action: "delete-redirect",
+      id: rule.id,
+      from: rule.from,
+      to: rule.to,
+      type: rule.type,
+    });
+  }
+  for (const rule of missing) {
+    changes.push({ action: "create-redirect", from: rule.from, to: rule.to, type: rule.type });
+  }
+
+  const deleted = new Set(unmatched);
+  const after = [
+    ...existing.filter((rule) => !deleted.has(rule)).map(redirectKey),
+    ...missing.map(redirectKey),
+  ];
+  const declared = file.redirects.map(redirectKey);
+  if (after.some((key, index) => key !== declared[index])) {
+    changes.push({ action: "reorder-redirects", order: file.redirects.map((rule) => rule.from) });
+  }
+}
+
 function describeOwnership(ownership: Ownership): string {
   return ownership === "ambiguous" ? "its owner is not certain" : "it runs as root";
 }
@@ -716,6 +773,7 @@ export function buildPlan(file: SiteFile, state: RemoteState, options: PlanOptio
   }
   planNginx(file, state, changes);
   planDeployScript(file, state, options, changes);
+  planRedirects(file, state, changes);
   planWorkers(file, state, changes, warnings);
   planSchedule(file, state, changes, warnings);
 
@@ -772,6 +830,12 @@ export function describeChange(change: Change): string {
       return change.diff === null
         ? "~ write deploy script (once the site exists)"
         : `~ update deploy script:\n${change.diff}`;
+    case "create-redirect":
+      return `+ create redirect ${change.from} → ${change.to} (${change.type})`;
+    case "delete-redirect":
+      return `- delete redirect ${change.id}: ${change.from} → ${change.to} (${change.type})`;
+    case "reorder-redirects":
+      return `~ reorder redirects: ${change.order.join(", ")}`;
     case "create-worker":
       return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-worker":

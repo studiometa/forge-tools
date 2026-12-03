@@ -6,7 +6,7 @@ import { vi } from "vitest";
 
 import type { CliExecutorContext } from "../../../context.ts";
 import type { LoadBalancingNode } from "../../load-balancer/apply/plan.ts";
-import type { Daemon, Domain, ScheduledJob, Site } from "./plan.ts";
+import type { Daemon, Domain, RedirectRule, ScheduledJob, Site } from "./plan.ts";
 
 export function site(id: number, name: string, overrides: Partial<Site> = {}): Site {
   return {
@@ -80,6 +80,24 @@ export function job(
     status: "installed",
     created_at: null,
     updated_at: null,
+    ...overrides,
+  };
+}
+
+export function redirect(
+  id: number,
+  from: string,
+  to: string,
+  overrides: Partial<RedirectRule> = {},
+): RedirectRule {
+  return {
+    id,
+    from,
+    to,
+    type: "permanent",
+    status: "installed",
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
     ...overrides,
   };
 }
@@ -210,6 +228,8 @@ export interface FakeForge {
   nginx: string;
   /** Deploy script of every site. */
   deployScript: string;
+  /** Redirect rules of every site, in their order. New rules get 500, 501, … */
+  redirects: RedirectRule[];
   /** Statuses a new site goes through, one per read. */
   newSiteStatuses: string[];
   /** Statuses a new database goes through, one per read. */
@@ -242,6 +262,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     env: "",
     nginx: "",
     deployScript: "",
+    redirects: [],
     newSiteStatuses: ["installed"],
     newDatabaseStatuses: ["installed"],
     newUserStatuses: ["installed"],
@@ -250,6 +271,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
   const calls: Call[] = [];
   let createdDatabases = 0;
   let createdUsers = 0;
+  let createdRedirects = 0;
   const stamp = { status: "installed", created_at: "", updated_at: "" };
 
   const client = {
@@ -315,6 +337,9 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       if (/^\/orgs\/org\/servers\/123\/sites\/\d+\/deployments\/script$/.test(path)) {
         const script = { id: 1, content: state.deployScript, auto_source: false };
         return doc("deploymentScripts", script as never);
+      }
+      if (/^\/orgs\/org\/servers\/123\/sites\/\d+\/redirect-rules$/.test(path)) {
+        return list("redirect-rules", state.redirects);
       }
       if ((match = /^\/orgs\/org\/sites\/(\d+)$/.exec(path))) {
         const found = [...state.sites, ...state.balancerSites].find(
@@ -409,6 +434,13 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
         const created = { ...domain(80, String(body.name), "alias"), status: "pending" };
         return doc("domainRecords", created);
       }
+      if (/^\/orgs\/org\/servers\/123\/sites\/\d+\/redirect-rules$/.test(url)) {
+        const created = redirect(500 + createdRedirects++, String(body.from), String(body.to), {
+          type: String(body.type),
+        });
+        state.redirects.push(created);
+        return null;
+      }
       if (url === "/orgs/org/servers/123/background-processes") {
         return doc("backgroundProcesses", daemon(90, String(body.command), String(body.directory)));
       }
@@ -422,6 +454,11 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       const url = route(raw);
       if (url.endsWith("/environment")) {
         state.env = String(body.environment);
+        return null;
+      }
+      if (url.endsWith("/redirect-rules/reorder")) {
+        const ids = body.redirects as number[];
+        state.redirects = ids.map((id) => state.redirects.find((rule) => rule.id === id)!);
         return null;
       }
       if (url.endsWith("/deployments/script")) {
@@ -442,6 +479,9 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     }),
     delete: vi.fn(async (url: string) => {
       calls.push(["DELETE", url]);
+      const removed = /\/redirect-rules\/(\d+)$/.exec(route(url));
+      if (removed)
+        state.redirects = state.redirects.filter((rule) => rule.id !== Number(removed[1]));
     }),
     patch: vi.fn(async (raw: string, body: Record<string, unknown>) => {
       calls.push(["PATCH", raw, body]);

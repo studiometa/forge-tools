@@ -16,6 +16,7 @@ import {
   DatabaseEnvSchema,
   DatabaseSchema,
   DeployScriptSchema,
+  RedirectSchema,
   SiteFileSchema,
   ScheduledJobSchema,
   WorkerSchema,
@@ -356,6 +357,22 @@ describe("readSiteFile", () => {
     ).not.toThrow();
   });
 
+  it("refuses two redirects with the same from", () => {
+    expect(() =>
+      parseSiteFile({
+        ...example,
+        redirects: [
+          { from: "/a", to: "/b", type: "permanent" },
+          { from: "/a", to: "/c", type: "redirect" },
+        ],
+      }),
+    ).toThrow(ValidationError);
+    expect(
+      parseSiteFile({ ...example, redirects: [{ from: "/a", to: "/b", type: "permanent" }] })
+        .redirects,
+    ).toEqual([{ from: "/a", to: "/b", type: "permanent" }]);
+  });
+
   it("names the file in validation errors", () => {
     vi.mocked(readFileSync).mockReturnValue("{}");
     expect(() => readSiteFile("site.json")).toThrow("Invalid site file site.json");
@@ -399,6 +416,9 @@ describe("site.schema.json", () => {
     expect(Object.keys(schema.properties.deployScript.oneOf[1].properties).toSorted()).toEqual(
       keys(DeployScriptSchema.options[1]),
     );
+    expect(Object.keys(schema.properties.redirects.items.properties).toSorted()).toEqual(
+      keys(RedirectSchema),
+    );
     expect(Object.keys(schema.$defs.database.properties.env.properties).toSorted()).toEqual(
       keys(DatabaseEnvSchema.pipe[0]),
     );
@@ -420,6 +440,9 @@ describe("site.schema.json", () => {
     );
     expect(schema.properties.repository.properties.provider.enum).toEqual(
       SiteFileSchema.entries.repository.wrapped.entries.provider.options,
+    );
+    expect(schema.properties.redirects.items.properties.type.enum).toEqual(
+      RedirectSchema.entries.type.options,
     );
     expect(schema.properties.schedule.items.properties.frequency.enum).toEqual(
       ScheduledJobSchema.pipe[0].entries.frequency.options,

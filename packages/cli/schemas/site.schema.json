@@ -162,6 +162,31 @@
         }
       ]
     },
+    "redirects": {
+      "description": "Redirect rules of the site, in their order: Nginx uses the first rule that matches. Create the missing ones, delete the ones that the file does not declare, and reorder. [] deletes all the rules. Two rules never have the same from.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "type"],
+        "properties": {
+          "from": {
+            "description": "Path to redirect, e.g. /old-path.",
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "description": "Destination, a path or a URL.",
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "description": "redirect answers 302, permanent 301.",
+            "enum": ["redirect", "permanent"]
+          }
+        }
+      }
+    },
     "pushToDeploy": {
       "description": "Push to deploy: Forge deploys the site when the branch of the repository receives a push.",
       "type": "boolean"

@@ -15,7 +15,7 @@ import {
 } from "./apply.ts";
 import type { Change } from "./plan.ts";
 import type { SiteFile } from "./site-file.ts";
-import { daemon, fakeForge, job, site } from "./test-fixtures.ts";
+import { daemon, fakeForge, job, redirect, site } from "./test-fixtures.ts";
 
 const A = "/home/forge/a.example.com";
 const sibling = site(457, "a.example.com-staging");
@@ -1151,5 +1151,87 @@ describe("applySiteFile with a deploy script", () => {
       "POST /orgs/org/servers/123/sites",
       "PUT /orgs/org/servers/123/sites/999/deployments/script",
     ]);
+  });
+});
+
+describe("applySiteFile with redirects", () => {
+  const redirectFile: SiteFile = {
+    server: 123,
+    domain: "a.example.com",
+    redirects: [
+      { from: "/a", to: "/new-a", type: "permanent" },
+      { from: "/b", to: "/new-b", type: "redirect" },
+    ],
+  };
+
+  it("deletes, creates, then puts the rules in the order of the file", async () => {
+    const { ctx, calls, state } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      redirects: [redirect(2, "/b", "/new-b", { type: "redirect" }), redirect(3, "/c", "/x")],
+    });
+    const changes: Change[] = [];
+    await applySiteFile(redirectFile, "123", ctx, { onChange: (change) => changes.push(change) });
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      ["DELETE", "/orgs/org/servers/123/sites/456/redirect-rules/3"],
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/456/redirect-rules",
+        { from: "/a", to: "/new-a", type: "permanent" },
+      ],
+      ["PUT", "/orgs/org/servers/123/sites/456/redirect-rules/reorder", { redirects: [500, 2] }],
+    ]);
+    expect(state.redirects.map((rule) => rule.from)).toEqual(["/a", "/b"]);
+    expect(changes.map((change) => change.action)).toEqual([
+      "delete-redirect",
+      "create-redirect",
+      "reorder-redirects",
+    ]);
+  });
+
+  it("does not reorder when Forge adds the new rules in the order of the file", async () => {
+    const { ctx, calls } = fakeForge({ sites: [site(456, "a.example.com")] });
+    await applySiteFile(redirectFile, "123", ctx);
+
+    expect(calls.filter(([method]) => method !== "GET").map(([m, url]) => `${m} ${url}`)).toEqual([
+      "POST /orgs/org/servers/123/sites/456/redirect-rules",
+      "POST /orgs/org/servers/123/sites/456/redirect-rules",
+    ]);
+  });
+
+  it("keeps the rules that Forge has not removed yet at the end of the order", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      redirects: [
+        redirect(2, "/b", "/new-b", { type: "redirect" }),
+        redirect(1, "/a", "/new-a"),
+        redirect(9, "/z", "/x", { status: "removing" }),
+      ],
+    });
+    await applySiteFile(redirectFile, "123", ctx);
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      ["PUT", "/orgs/org/servers/123/sites/456/redirect-rules/reorder", { redirects: [1, 2] }],
+    ]);
+  });
+
+  it("changes nothing and reads the rules once when they match", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "a.example.com")],
+      redirects: [redirect(1, "/a", "/new-a"), redirect(2, "/b", "/new-b", { type: "redirect" })],
+    });
+    await applySiteFile(redirectFile, "123", ctx);
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([]);
+    expect(calls.filter(([, url]) => url.includes("redirect-rules"))).toHaveLength(1);
+  });
+
+  it("stops when a new rule is not on Forge after its creation", async () => {
+    const { ctx, client } = fakeForge({ sites: [site(456, "a.example.com")] });
+    client.post.mockResolvedValue(null);
+
+    await expect(applySiteFile(redirectFile, "123", ctx)).rejects.toThrow(
+      "Redirect /a → /new-a is not on Forge after its creation",
+    );
   });
 });
