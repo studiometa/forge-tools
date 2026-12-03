@@ -23,7 +23,8 @@
   },
   "files": [
     "dist",
-    "schemas"
+    "schemas",
+    "skills"
   ],
   "type": "module",
   "main": "./dist/index.js",

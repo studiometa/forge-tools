@@ -481,3 +481,17 @@ describe("site.schema.json", () => {
     );
   });
 });
+
+describe("skills/forge-site-files/SKILL.md", () => {
+  const skill = actualFs.readFileSync(
+    resolve(import.meta.dirname, "../../../../skills/forge-site-files/SKILL.md"),
+    "utf8",
+  );
+
+  it("names every key of the site file", () => {
+    const missing = Object.keys(SiteFileSchema.entries).filter(
+      (key) => key !== "$schema" && !skill.includes(`\`${key}\``) && !skill.includes(`"${key}"`),
+    );
+    expect(missing).toEqual([]);
+  });
+});
