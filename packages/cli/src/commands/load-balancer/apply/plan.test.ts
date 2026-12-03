@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { domain, node, site } from "../../sites/apply/test-fixtures.ts";
+import { certificate, domain, node, site } from "../../sites/apply/test-fixtures.ts";
 import { type RemoteState, buildPlan, describeChange, describeNode, sameNodes } from "./plan.ts";
 import { TARGET, balancerFile } from "./test-fixtures.ts";
 
@@ -180,5 +180,54 @@ describe("describeChange", () => {
     expect(describeChange({ action: "add-alias", name: "example.com" })).toBe(
       "+ add alias example.com",
     );
+  });
+});
+
+describe("buildPlan with a certificate", () => {
+  it("requests a certificate for each domain without one, and keeps an active one", () => {
+    const plan = buildPlan(
+      balancerFile({ certificate: "letsencrypt" }),
+      state({
+        certificates: {
+          "www.example.com": { domainId: 600, certificates: [certificate(1)] },
+          "example.com": { domainId: 60000, certificates: [] },
+        },
+      }),
+    );
+    expect(plan).toEqual({
+      changes: [{ action: "create-certificate", domain: "example.com", type: "letsencrypt" }],
+      warnings: [],
+    });
+    expect(describeChange(plan.changes[0])).toBe(
+      "+ request letsencrypt certificate for example.com",
+    );
+  });
+
+  it("requests a failed certificate again only with force", () => {
+    const failed = state({
+      certificates: {
+        "www.example.com": { domainId: 600, certificates: [certificate(1)] },
+        "example.com": {
+          domainId: 60000,
+          certificates: [certificate(2, { active: false, status: "failed" })],
+        },
+      },
+    });
+    const file = balancerFile({ certificate: "letsencrypt" });
+    expect(buildPlan(file, failed).changes).toEqual([]);
+    expect(buildPlan(file, failed).warnings).toHaveLength(1);
+    expect(
+      buildPlan(file, failed, { force: true }).changes.filter((c) =>
+        c.action.endsWith("certificate"),
+      ),
+    ).toEqual([{ action: "create-certificate", domain: "example.com", type: "letsencrypt" }]);
+  });
+
+  it("warns about a certificate in the site file of a node", () => {
+    const file = balancerFile();
+    file.sites[0].file = { ...file.sites[0].file, certificate: "letsencrypt" };
+    expect(buildPlan(file, state()).warnings).toEqual([
+      'The site file of production declares a certificate: the domains point to the load balancer, so declare "certificate" in the load balancer file and remove it from the site file.',
+    ]);
   });
 });

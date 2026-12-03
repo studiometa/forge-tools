@@ -41,9 +41,10 @@ export async function loadBalancerApply(
       const plan = buildPlan(file, state, { force });
       const inSync = plan.changes.length === 0;
       if (ctx.formatter.isJson()) {
-        ctx.formatter.output({ inSync, changes: plan.changes });
+        ctx.formatter.output({ inSync, changes: plan.changes, warnings: plan.warnings });
       } else {
         for (const change of plan.changes) console.log(describeChange(change));
+        for (const warning of plan.warnings) ctx.formatter.warning(warning);
         if (inSync)
           ctx.formatter.success(`Load balancer site ${file.domain} is in sync with Forge.`);
         else ctx.formatter.error(`Load balancer site ${file.domain} differs from Forge.`);
@@ -63,8 +64,9 @@ export async function loadBalancerApply(
     });
 
     if (ctx.formatter.isJson()) {
-      ctx.formatter.output({ changes: plan.changes });
+      ctx.formatter.output({ changes: plan.changes, warnings: plan.warnings });
     } else {
+      for (const warning of plan.warnings) ctx.formatter.warning(warning);
       ctx.formatter.success(
         applied.length === 0
           ? `Load balancer site ${file.domain} is in sync with Forge.`

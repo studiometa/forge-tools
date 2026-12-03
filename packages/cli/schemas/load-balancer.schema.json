@@ -28,6 +28,10 @@
       "enum": ["round_robin", "least_conn", "ip_hash"],
       "default": "round_robin"
     },
+    "certificate": {
+      "description": "Certificate of each domain of the site of the load balancer (the domain and the aliases of the site files): keep an active one, activate an installed one, request one when the domain has none. A failed request is requested again only with --force. Do not declare certificate in the site files of the nodes.",
+      "enum": ["letsencrypt"]
+    },
     "nodes": {
       "description": "The servers that the load balancer sends traffic to, one per environment.",
       "type": "array",

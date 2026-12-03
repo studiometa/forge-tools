@@ -208,6 +208,9 @@ describe("load-balancer.schema.json", () => {
     expect(schema.properties.method.enum).toEqual(
       LoadBalancerFileSchema.entries.method.wrapped.options,
     );
+    expect(schema.properties.certificate.enum).toEqual(
+      LoadBalancerFileSchema.entries.certificate.wrapped.options,
+    );
     const pattern = new RegExp(schema.properties.nodes.items.properties.environment.pattern);
     for (const name of ["production", "a.b_c-1", ".", "..", "a/b"]) {
       expect(pattern.test(name)).toBe(v.is(NodeSchema.entries.environment, name));

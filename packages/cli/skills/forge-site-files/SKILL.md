@@ -79,7 +79,7 @@ What to know for each group of keys:
 - **Commands** of `workers` and `schedule` use `{{ FORGE_PHP }}`, `{{ FORGE_SITE_PATH }}` and the other `{{ FORGE_* }}` variables of the help. A scheduled job does not run in the site folder: write `{{ FORGE_SITE_PATH }}/artisan`, not `artisan`.
 - **`redirects`** are ordered: Nginx uses the first rule that matches. Two rules never have the same `from`.
 - **`securityRules`** (HTTP basic authentication) are matched by `name`. Each `password` must use an environment variable (`{{ BASIC_AUTH_PASSWORD }}`): a literal password is refused, so no password is in the repository. Forge never returns credentials: after a change of a password or a username, run `apply --force` once.
-- **`certificate`**: `letsencrypt` gives each domain of the file a certificate. The DNS must point to the server first. A failed request is not repeated without `--force`, because Let's Encrypt limits failed requests. Do not declare it on the nodes of a load balancer: their domains point to the load balancer.
+- **`certificate`**: `letsencrypt` gives each domain of the file a certificate. The DNS must point to the server first. A failed request is not repeated without `--force`, because Let's Encrypt limits failed requests. On the nodes of a load balancer, declare `certificate` in `load-balancer.json`, not in their site files: the domains point to the load balancer.
 
 ## load-balancer.json
 
@@ -90,11 +90,12 @@ One per project, next to the environment folders. Each node names an environment
   "$schema": "https://unpkg.com/@studiometa/forge-cli/schemas/load-balancer.schema.json",
   "server": "lb-1",
   "method": "round_robin",
+  "certificate": "letsencrypt",
   "nodes": [{ "environment": "production" }, { "environment": "production-2", "weight": 2 }]
 }
 ```
 
-Run `sites apply` for each node before `load-balancer apply`. Forge does not report the method: a change of `method` alone needs `--force` once.
+Run `sites apply` for each node before `load-balancer apply`. Forge does not report the method: a change of `method` alone needs `--force` once. `certificate` works as in `site.json`, for the domain and the aliases of the site of the load balancer.
 
 ## Workflow
 

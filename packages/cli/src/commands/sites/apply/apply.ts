@@ -5,8 +5,6 @@
 import { randomBytes } from "node:crypto";
 
 import {
-  activateCertificate,
-  createCertificate,
   createDaemon,
   createDatabase,
   createDatabaseUser,
@@ -27,7 +25,6 @@ import {
   getNginxConfig,
   getServer,
   getSite,
-  listCertificates,
   listDaemons,
   listDatabaseUsers,
   listDatabases,
@@ -48,9 +45,10 @@ import {
 import type { UpdateSiteData } from "@studiometa/forge-api";
 
 import type { CliExecutorContext } from "../../../context.ts";
-import { CliError, ValidationError } from "../../../errors.ts";
+import { ApplyError, ValidationError } from "../../../errors.ts";
 import { unifiedDiff } from "../../../utils/drift.ts";
 import { matchServerId } from "../../../utils/resolve.ts";
+import { applyCertificates, readCertificates } from "./certificates.ts";
 import { renderDeployVariables, withDeployVariables } from "./deploy-script.ts";
 import { needsServer, renderNginx } from "./nginx.ts";
 import {
@@ -68,12 +66,6 @@ import {
 } from "./plan.ts";
 import { type SiteFile, siteDatabases } from "./site-file.ts";
 import { renderTemplate, templateVariables } from "./template.ts";
-
-/** Error of `apply` that is not a validation error, e.g. a site that never gets installed. */
-export class ApplyError extends CliError {
-  readonly code = "APPLY_ERROR";
-  readonly isRecoverable = false;
-}
 
 /**
  * Resolve the server of the site file, always with an exact name (never a partial match).
@@ -138,7 +130,7 @@ export async function readRemoteState(
     state.domains = domains.map((domain) => domain.name);
     state.primaryDomain = domains.find((domain) => domain.type === "primary") ?? null;
     if (file.certificate) {
-      state.certificates = await readCertificates(file, serverId, site, domains, ctx);
+      state.certificates = await readCertificates(fileDomains(file), serverId, site, domains, ctx);
     }
     if (file.wildcards !== undefined && state.primaryDomain) {
       const content = (
@@ -206,68 +198,6 @@ export async function readDomains(
     ...domains.filter((domain) => domain.type === "primary"),
     ...domains.filter((domain) => domain.type !== "primary"),
   ];
-}
-
-/**
- * The certificates of each domain of the file that is on Forge, by domain name in lower case.
- */
-async function readCertificates(
-  file: SiteFile,
-  serverId: string,
-  site: Site,
-  domains: Domain[],
-  ctx: CliExecutorContext,
-): Promise<NonNullable<RemoteState["certificates"]>> {
-  const certificates: NonNullable<RemoteState["certificates"]> = {};
-  for (const name of fileDomains(file)) {
-    const domain = domains.find((item) => item.name.toLowerCase() === name.toLowerCase());
-    if (!domain) continue;
-    const params = { server_id: serverId, site_id: String(site.id), domain_id: String(domain.id) };
-    certificates[name.toLowerCase()] = {
-      domainId: domain.id,
-      certificates: (await listCertificates(params, ctx)).data,
-    };
-  }
-  return certificates;
-}
-
-/**
- * Request and activate the certificates of the plan. A domain that apply added in this run gets
- * its ID from the domains of the site. Forge installs a new certificate later and activates it.
- */
-async function applyCertificates(
-  plan: Plan,
-  serverId: string,
-  site: Site,
-  ctx: CliExecutorContext,
-  options: ApplyOptions,
-): Promise<void> {
-  const changes = plan.changes.filter(
-    (change) => change.action === "create-certificate" || change.action === "activate-certificate",
-  );
-  if (changes.length === 0) return;
-  const params = { server_id: serverId, site_id: String(site.id) };
-  const domains = changes.some((change) => change.action === "create-certificate")
-    ? await readDomains(serverId, site, ctx)
-    : [];
-
-  for (const change of changes) {
-    options.onChange?.(change);
-    if (change.action === "activate-certificate") {
-      await activateCertificate(
-        { ...params, domain_id: String(change.domainId), id: String(change.id) },
-        ctx,
-      );
-      continue;
-    }
-    const domain = domains.find((item) => item.name.toLowerCase() === change.domain.toLowerCase());
-    if (!domain) {
-      throw new ApplyError(`Domain ${change.domain} is not on the site ${site.name}`, [
-        "Run forge sites apply again once Forge lists the domain",
-      ]);
-    }
-    await createCertificate({ ...params, domain_id: String(domain.id), type: change.type }, ctx);
-  }
 }
 
 /**
@@ -792,7 +722,7 @@ async function applyChanges(
 
   await applySecurityRules(plan, credentials, params, ctx, options);
 
-  await applyCertificates(plan, serverId, site, ctx, options);
+  await applyCertificates(plan.changes, serverId, site, ctx, options.onChange);
 
   // Create first, then delete: a changed worker runs again before the old one stops.
   for (const change of creations) {

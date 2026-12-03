@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fakeForge, node, site } from "../../sites/apply/test-fixtures.ts";
+import { certificate, fakeForge, node, site } from "../../sites/apply/test-fixtures.ts";
 import { applyLoadBalancerFile, findLoadBalancerSite, resolveNodes } from "./apply.ts";
 import type { Change } from "./plan.ts";
 import { TARGET, balancerFile } from "./test-fixtures.ts";
@@ -185,5 +185,42 @@ describe("applyLoadBalancerFile", () => {
     });
     expect((await applyLoadBalancerFile(balancerFile(), "300", ctx)).changes).toEqual([]);
     expect(writes(calls)).toEqual([]);
+  });
+});
+
+describe("applyLoadBalancerFile with a certificate", () => {
+  it("requests the certificates of a new site once Forge installs it", async () => {
+    const { ctx, calls } = fakeForge({ ...nodeSites, balancerSites: [] });
+
+    await applyLoadBalancerFile(balancerFile({ certificate: "letsencrypt" }), "300", ctx, {
+      sleep: async () => {},
+    });
+
+    expect(writes(calls).map(([method, url]) => `${method} ${url}`)).toEqual([
+      "POST /orgs/org/servers/300/sites/balancer",
+      "POST /orgs/org/servers/300/sites/900/domains",
+      "POST /orgs/org/servers/300/sites/900/domains/900/certificates",
+      "POST /orgs/org/servers/300/sites/900/domains/90000/certificates",
+    ]);
+  });
+
+  it("activates an installed certificate and reads only the domains of the file", async () => {
+    const { ctx, calls } = fakeForge({
+      ...nodeSites,
+      balancerSites: [site(600, "www.example.com")],
+      nodes: { 600: [node(123), node(124, { weight: 2 })] },
+      balancerDomains: { 600: ["example.com"] },
+      certificates: { 600: [certificate(1)], 60000: [certificate(2, { active: false })] },
+    });
+
+    await applyLoadBalancerFile(balancerFile({ certificate: "letsencrypt" }), "300", ctx);
+
+    expect(writes(calls)).toEqual([
+      [
+        "POST",
+        "/orgs/org/servers/300/sites/600/domains/60000/certificates/2/actions",
+        { action: "enable" },
+      ],
+    ]);
   });
 });

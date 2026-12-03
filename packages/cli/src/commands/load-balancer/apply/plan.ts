@@ -5,6 +5,12 @@
 
 import type { LoadBalancingNodeAttributes } from "@studiometa/forge-api";
 
+import {
+  type CertificateChange,
+  type DomainCertificates,
+  describeCertificateChange,
+  planCertificates,
+} from "../../sites/apply/certificates.ts";
 import type { Domain, Site } from "../../sites/apply/plan.ts";
 import type { SiteFile } from "../../sites/apply/site-file.ts";
 import type { LoadBalancerFile } from "./balancer-file.ts";
@@ -34,6 +40,8 @@ export interface RemoteState {
   primaryDomain: Domain | null;
   /** The nodes of the file, with the server ID of each environment. */
   target: Balancing[];
+  /** Certificates of the domains of the site, read when the file declares `certificate`. */
+  certificates?: DomainCertificates;
 }
 
 export type Change =
@@ -59,15 +67,21 @@ export type Change =
       domain: string;
       from: string;
       to: NonNullable<SiteFile["wwwRedirect"]>;
-    };
+    }
+  | CertificateChange;
 
 export interface PlanOptions {
-  /** Replace the nodes and set the method even when the nodes match. */
+  /**
+   * Replace the nodes and set the method even when the nodes match, and request again a
+   * certificate that failed.
+   */
   force?: boolean;
 }
 
 export interface Plan {
   changes: Change[];
+  /** Differences that `apply` does not change. */
+  warnings: string[];
 }
 
 function nodeKey(node: Balancing): string {
@@ -88,7 +102,8 @@ function toBalancing({ server_id, port, weight, backup, down }: LoadBalancingNod
  * Compare the load balancer file with the state of Forge. The plan creates the site when it
  * is missing, replaces its nodes when they differ and adds the missing aliases. It never deletes
  * the site or an alias. Forge does not report the method of a site: the plan sets it with the
- * nodes, and a different method alone is not a change: `force` sets it.
+ * nodes, and a different method alone is not a change: `force` sets it. With `certificate`, each
+ * domain of the site gets a certificate, as with `forge sites apply`.
  */
 export function buildPlan(
   file: LoadBalancerFile,
@@ -138,7 +153,26 @@ export function buildPlan(
     });
   }
 
-  return { changes };
+  const warnings: string[] = [];
+  for (const { node, file: siteFile } of file.sites) {
+    if (siteFile.certificate) {
+      warnings.push(
+        `The site file of ${node.environment} declares a certificate: the domains point to the load balancer, so declare "certificate" in the load balancer file and remove it from the site file.`,
+      );
+    }
+  }
+  if (file.certificate) {
+    const certificates = planCertificates(
+      [file.domain, ...file.aliases],
+      file.certificate,
+      state.certificates,
+      Boolean(options.force),
+    );
+    changes.push(...certificates.changes);
+    warnings.push(...certificates.warnings);
+  }
+
+  return { changes, warnings };
 }
 
 /** `server 123:80`, then the weight when it is not 1, and the state. */
@@ -168,5 +202,8 @@ export function describeChange(change: Change): string {
       return `+ add alias ${change.name}`;
     case "update-www-redirect":
       return `~ update www redirect of ${change.domain}: ${change.from} → ${change.to}`;
+    case "create-certificate":
+    case "activate-certificate":
+      return describeCertificateChange(change);
   }
 }

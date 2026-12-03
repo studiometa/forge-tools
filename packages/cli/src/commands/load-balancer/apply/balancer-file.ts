@@ -11,7 +11,12 @@ import { LOAD_BALANCER_METHODS } from "@studiometa/forge-api";
 import * as v from "valibot";
 
 import { ValidationError } from "../../../errors.ts";
-import { type SiteFile, readSiteFile, serverRef } from "../../sites/apply/site-file.ts";
+import {
+  CERTIFICATE_TYPES,
+  type SiteFile,
+  readSiteFile,
+  serverRef,
+} from "../../sites/apply/site-file.ts";
 
 /** URL of the JSON Schema of the load balancer file, published with the package. */
 export const LOAD_BALANCER_FILE_SCHEMA_URL =
@@ -33,6 +38,7 @@ export const LoadBalancerFileSchema = v.strictObject({
   $schema: v.optional(v.string()),
   server: serverRef,
   method: v.optional(v.picklist(LOAD_BALANCER_METHODS), "round_robin"),
+  certificate: v.optional(v.picklist(CERTIFICATE_TYPES)),
   nodes: v.pipe(
     v.array(NodeSchema),
     v.minLength(1),

@@ -6,15 +6,8 @@ import { vi } from "vitest";
 
 import type { CliExecutorContext } from "../../../context.ts";
 import type { LoadBalancingNode } from "../../load-balancer/apply/plan.ts";
-import type {
-  Certificate,
-  Daemon,
-  Domain,
-  RedirectRule,
-  ScheduledJob,
-  SecurityRule,
-  Site,
-} from "./plan.ts";
+import type { Certificate } from "./certificates.ts";
+import type { Daemon, Domain, RedirectRule, ScheduledJob, SecurityRule, Site } from "./plan.ts";
 
 export function site(id: number, name: string, overrides: Partial<Site> = {}): Site {
   return {
@@ -363,7 +356,10 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
         return list("loadBalancingNodes", state.nodes[Number(match[1])] ?? []);
       }
       if (
-        (match = /^\/orgs\/org\/servers\/123\/sites\/\d+\/domains\/(\d+)\/certificates$/.exec(path))
+        (match =
+          /^\/orgs\/org\/servers\/(?:123|300)\/sites\/\d+\/domains\/(\d+)\/certificates$/.exec(
+            path,
+          ))
       ) {
         const items = state.certificates[Number(match[1])] ?? [];
         return { data: list("certificates", items).data };
@@ -509,7 +505,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
         return doc("securityRules", created);
       }
       const certificates =
-        /^\/orgs\/org\/servers\/123\/sites\/\d+\/domains\/(\d+)\/certificates$/.exec(url);
+        /^\/orgs\/org\/servers\/(?:123|300)\/sites\/\d+\/domains\/(\d+)\/certificates$/.exec(url);
       if (certificates) {
         const created = certificate(700 + createdCertificates++, {
           type: String(body.type),
@@ -522,7 +518,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
         return doc("certificates", created);
       }
       const action =
-        /^\/orgs\/org\/servers\/123\/sites\/\d+\/domains\/(\d+)\/certificates\/(\d+)\/actions$/.exec(
+        /^\/orgs\/org\/servers\/(?:123|300)\/sites\/\d+\/domains\/(\d+)\/certificates\/(\d+)\/actions$/.exec(
           url,
         );
       if (action) {

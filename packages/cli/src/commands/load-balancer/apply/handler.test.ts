@@ -10,7 +10,7 @@ vi.mock("node:fs", async (importOriginal) => {
 import { readFileSync } from "node:fs";
 
 import { createTestContext } from "../../../context.ts";
-import { fakeForge, node, site } from "../../sites/apply/test-fixtures.ts";
+import { certificate, fakeForge, node, site } from "../../sites/apply/test-fixtures.ts";
 import type { FakeForge } from "../../sites/apply/test-fixtures.ts";
 import { loadBalancerApply } from "./handler.ts";
 
@@ -134,6 +134,7 @@ describe("loadBalancerApply", () => {
     expect(JSON.parse(String(vi.mocked(console.log).mock.calls[0][0]))).toEqual({
       inSync: true,
       changes: [],
+      warnings: [],
     });
   });
 
@@ -193,7 +194,10 @@ describe("loadBalancerApply", () => {
 
     await loadBalancerApply(ctx);
 
-    expect(JSON.parse(String(vi.mocked(console.log).mock.calls[0][0]))).toEqual({ changes: [] });
+    expect(JSON.parse(String(vi.mocked(console.log).mock.calls[0][0]))).toEqual({
+      changes: [],
+      warnings: [],
+    });
   });
 
   it("says in sync when apply has nothing to do", async () => {
@@ -202,5 +206,24 @@ describe("loadBalancerApply", () => {
     await loadBalancerApply(ctx);
 
     expect(output()).toContain("Load balancer site www.example.com is in sync with Forge.");
+  });
+
+  it("prints the warnings of the certificates with --check and with apply", async () => {
+    const failed: Partial<FakeForge> = {
+      ...inSync,
+      certificates: {
+        600: [certificate(1)],
+        60000: [certificate(2, { active: false, status: "failed" })],
+      },
+    };
+    files({ ...balancer, certificate: "letsencrypt" });
+    const check = context("human", { file: "load-balancer.json", check: true }, failed);
+    await loadBalancerApply(check.ctx);
+
+    const apply = context("human", { file: "load-balancer.json" }, failed);
+    await loadBalancerApply(apply.ctx);
+
+    expect(output().match(/The certificate of example.com failed on Forge/g)).toHaveLength(2);
+    expect(writes(apply.forge)).toEqual([]);
   });
 });
