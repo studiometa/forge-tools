@@ -131,6 +131,16 @@
       "type": "string",
       "minLength": 1
     },
+    "pushToDeploy": {
+      "description": "Push to deploy: Forge deploys the site when the branch of the repository receives a push.",
+      "type": "boolean"
+    },
+    "deploymentRetention": {
+      "description": "Number of releases that Forge keeps, for a site with zero-downtime deployments only.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
     "workers": {
       "description": "Forge background processes of the site. [] deletes all the workers of the site.",
       "type": "array",

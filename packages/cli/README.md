@@ -164,6 +164,7 @@ forge sites apply --file site.json          # Make the site match the file
   "database": { "name": "example", "user": "example" },
   "env": { "APP_ENV": "production" },
   "nginx": "nginx.conf",
+  "pushToDeploy": true,
   "workers": [
     { "command": "{{ FORGE_PHP }} artisan queue:work database --queue=default", "processes": 4 }
   ],
@@ -185,6 +186,8 @@ forge sites apply --file site.json          # Make the site match the file
 | `wildcards`                                 | `true` or `false`: "Allow wildcard subdomains" (`*.example.com`). Create the site with this setting. On an existing site, update the primary domain when it differs (see below). Aliases always get `false`                            |
 | `database`                                  | Create the database and the user when they are missing. A new user gets a random password, written only into the site `.env` (`DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, see below). An array declares several databases (see below) |
 | `env`                                       | On a new site, write the whole `.env` (see below). On an existing site, add the missing keys. A key with another value on Forge is reported, never overwritten                                                                         |
+| `pushToDeploy`                              | `true` or `false`: Forge deploys the site when the branch receives a push. Create the site with this setting. On an existing site, update it when it differs                                                                           |
+| `deploymentRetention`                       | Number of releases (1 to 100) that Forge keeps. Only for a site with zero-downtime deployments: on another site, the plan warns and `apply` does not change it                                                                         |
 | `nginx`                                     | Nginx file, relative to the site file, with Forge template variables. Rendered for the site and written when it differs from Forge (see below)                                                                                         |
 | `workers`                                   | Forge background processes of the site. Create the missing ones, delete the ones of the site that the file does not declare. The directory defaults to the site root. Commands and directories use the variables below                 |
 | `schedule`                                  | Forge scheduled jobs of the site (`minutely`, `hourly`, `nightly`, `weekly`, `monthly`, `reboot`, or `custom` with `cron`). Commands use the variables below                                                                           |

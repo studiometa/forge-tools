@@ -482,6 +482,68 @@ describe("buildPlan", () => {
     expect(plan).toEqual({ changes: [], warnings: [] });
   });
 
+  it("updates push to deploy and the deployment retention", () => {
+    const zdt = site(460, "z.example.com", {
+      zero_downtime_deployments: true,
+      quick_deploy: null,
+      deployment_retention: 4,
+    });
+    const state: RemoteState = { serverId: "123", sites: [...sites, zdt], site: zdt };
+    const plan = buildPlan(
+      { server: "web-1", domain: "z.example.com", pushToDeploy: true, deploymentRetention: 5 },
+      state,
+    );
+
+    expect(plan).toEqual({
+      changes: [
+        {
+          action: "update-site",
+          changes: [
+            { field: "push_to_deploy", from: "false", to: "true" },
+            { field: "deployment_retention", from: "4", to: "5" },
+          ],
+        },
+      ],
+      warnings: [],
+    });
+    expect(
+      buildPlan(
+        { server: "web-1", domain: "z.example.com", pushToDeploy: false, deploymentRetention: 4 },
+        state,
+      ),
+    ).toEqual({ changes: [], warnings: [] });
+  });
+
+  it("shows a deployment retention that Forge does not report as (none)", () => {
+    const zdt = site(460, "z.example.com", { zero_downtime_deployments: true });
+    const plan = buildPlan(
+      { server: "web-1", domain: "z.example.com", deploymentRetention: 5 },
+      { serverId: "123", sites: [...sites, zdt], site: zdt },
+    );
+
+    expect(plan.changes).toEqual([
+      {
+        action: "update-site",
+        changes: [{ field: "deployment_retention", from: null, to: "5" }],
+      },
+    ]);
+    expect(describeChange(plan.changes[0])).toBe("~ update site: deployment_retention (none) → 5");
+  });
+
+  it("keeps the deployment retention of a site without zero-downtime deployments, and warns", () => {
+    const plan = buildPlan(
+      { server: "web-1", domain: "a.example.com", pushToDeploy: false, deploymentRetention: 5 },
+      sharedServer(),
+    );
+
+    expect(plan).toEqual({
+      changes: [],
+      warnings: [
+        "deploymentRetention applies only to a site with zero-downtime deployments: apply does not change it.",
+      ],
+    });
+  });
+
   it("warns about a different repository or type, which apply does not change", () => {
     const plan = buildPlan(
       {
@@ -617,6 +679,7 @@ describe("buildPlan", () => {
           url: "https://git.example.com/group/new.git",
           branch: "main",
         },
+        pushToDeploy: true,
         env: { APP_ENV: "production" },
         workers: [
           { command: "php artisan queue:work", processes: 1 },
@@ -651,6 +714,7 @@ describe("buildPlan", () => {
           source_control_provider: "custom",
           repository: "https://git.example.com/group/new.git",
           branch: "main",
+          push_to_deploy: true,
         },
       },
       { action: "add-alias", name: "example.org" },
