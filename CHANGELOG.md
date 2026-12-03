@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file. Each pull r
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.8.2 - 2026-12-03
+
+### Added
+
+- **CLI**: Add `deployScript` to the site file of `forge sites apply`: a deploy script file, relative to the site file, written when it differs from Forge. The object form `{ "file", "env" }` writes variables of the pipeline (e.g. `{{ CI_COMMIT_SHA }}`) as `export` lines at the top of the script; `--check` ignores them ([#183])
+- **CLI**: Add `pushToDeploy` and `deploymentRetention` to the site file of `forge sites apply`: create the site with push to deploy, and update both settings when they differ (the retention only on a site with zero-downtime deployments) ([#182])
+- **CLI**: Add `certificate` to the site file of `forge sites apply`: request a Let's Encrypt certificate for each domain of the file that has none, and activate an installed one. A failed request is requested again only with `--force` ([#186])
+- **CLI**: Add `redirects` to the site file of `forge sites apply`: create the missing redirect rules, delete the ones that the file does not declare, and put them in the order of the file ([#184])
+- **CLI**: Add `securityRules` to the site file of `forge sites apply`: create, update the path of, and delete the security rules of a site, with passwords from environment variables (`{{ BASIC_AUTH_PASSWORD }}`) ([#185])
+- **CLI**: Add `--force` to `forge sites apply`: set the credentials of every declared security rule again, because Forge never returns them ([#185])
+- **CLI**: Ship the agent skill `skills/forge-site-files/SKILL.md` in the package: how to write and apply site files and load balancer files ([#188])
+- **CLI**: Add `certificate` to the load balancer file of `forge load-balancer apply`: a Let's Encrypt certificate for each domain of the site of the load balancer, as with `forge sites apply`. `--force` also requests again a certificate that failed, and the plan warns when the site file of a node declares `certificate` ([#189])
+
+### Changed
+
+- **CLI**: `forge load-balancer apply` prints warnings, and its JSON output has a `warnings` list ([#189])
+
+### Fixed
+
+- **Core**: `listRedirectRules` and `listSecurityRules` read every page, not only the first one ([#184])
+
+[#182]: https://github.com/studiometa/forge-tools/pull/182
+[#183]: https://github.com/studiometa/forge-tools/pull/183
+[#184]: https://github.com/studiometa/forge-tools/pull/184
+[#185]: https://github.com/studiometa/forge-tools/pull/185
+[#186]: https://github.com/studiometa/forge-tools/pull/186
+[#188]: https://github.com/studiometa/forge-tools/pull/188
+[#189]: https://github.com/studiometa/forge-tools/pull/189
+
 ## 0.8.1 - 2026-11-23
 
 ### Dependencies
