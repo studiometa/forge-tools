@@ -229,4 +229,38 @@ describe("sitesApply", () => {
 
     expect(output()).toContain("Site a.example.com is in sync with Forge.");
   });
+
+  it("plans an update of every security rule with --check --force, without a password", async () => {
+    siteFile({
+      server: 123,
+      domain: "a.example.com",
+      securityRules: [{ name: "staging", credentials: [{ username: "u", password: "{{ P }}" }] }],
+    });
+    const { ctx, forge } = context("json", { file: "site.json", check: true, force: true });
+    forge.state.securityRules = [
+      { id: 1, name: "staging", path: null, status: "installed", created_at: "", updated_at: "" },
+    ];
+
+    await sitesApply(ctx);
+
+    expect(output()).toContain('"action": "update-security-rule"');
+    expect(process.exitCode).toBe(1);
+    expect(forge.calls.filter(([method]) => method !== "GET")).toEqual([]);
+  });
+
+  it("exits 3 when a password variable is missing, before any change", async () => {
+    siteFile({
+      server: 123,
+      domain: "a.example.com",
+      securityRules: [
+        { name: "staging", credentials: [{ username: "u", password: "{{ FORGE_TEST_UNSET }}" }] },
+      ],
+    });
+    const { ctx, forge } = context("json", { file: "site.json" });
+
+    await sitesApply(ctx);
+
+    expect(exitSpy).toHaveBeenCalledWith(3);
+    expect(forge.calls.filter(([method]) => method !== "GET")).toEqual([]);
+  });
 });

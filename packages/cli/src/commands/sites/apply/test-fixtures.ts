@@ -6,7 +6,7 @@ import { vi } from "vitest";
 
 import type { CliExecutorContext } from "../../../context.ts";
 import type { LoadBalancingNode } from "../../load-balancer/apply/plan.ts";
-import type { Daemon, Domain, RedirectRule, ScheduledJob, Site } from "./plan.ts";
+import type { Daemon, Domain, RedirectRule, ScheduledJob, SecurityRule, Site } from "./plan.ts";
 
 export function site(id: number, name: string, overrides: Partial<Site> = {}): Site {
   return {
@@ -95,6 +95,23 @@ export function redirect(
     from,
     to,
     type: "permanent",
+    status: "installed",
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+export function securityRule(
+  id: number,
+  name: string,
+  path: string | null = null,
+  overrides: Partial<SecurityRule> = {},
+): SecurityRule {
+  return {
+    id,
+    name,
+    path,
     status: "installed",
     created_at: "2024-01-01T00:00:00Z",
     updated_at: "2024-01-01T00:00:00Z",
@@ -230,6 +247,8 @@ export interface FakeForge {
   deployScript: string;
   /** Redirect rules of every site, in their order. New rules get 500, 501, … */
   redirects: RedirectRule[];
+  /** Security rules of every site. New rules get 600, 601, … */
+  securityRules: SecurityRule[];
   /** Statuses a new site goes through, one per read. */
   newSiteStatuses: string[];
   /** Statuses a new database goes through, one per read. */
@@ -263,6 +282,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     nginx: "",
     deployScript: "",
     redirects: [],
+    securityRules: [],
     newSiteStatuses: ["installed"],
     newDatabaseStatuses: ["installed"],
     newUserStatuses: ["installed"],
@@ -272,6 +292,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
   let createdDatabases = 0;
   let createdUsers = 0;
   let createdRedirects = 0;
+  let createdSecurityRules = 0;
   const stamp = { status: "installed", created_at: "", updated_at: "" };
 
   const client = {
@@ -340,6 +361,9 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       }
       if (/^\/orgs\/org\/servers\/123\/sites\/\d+\/redirect-rules$/.test(path)) {
         return list("redirect-rules", state.redirects);
+      }
+      if (/^\/orgs\/org\/servers\/123\/sites\/\d+\/security-rules$/.test(path)) {
+        return list("securityRules", state.securityRules);
       }
       if ((match = /^\/orgs\/org\/sites\/(\d+)$/.exec(path))) {
         const found = [...state.sites, ...state.balancerSites].find(
@@ -441,6 +465,15 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
         state.redirects.push(created);
         return null;
       }
+      if (/^\/orgs\/org\/servers\/123\/sites\/\d+\/security-rules$/.test(url)) {
+        const created = securityRule(
+          600 + createdSecurityRules++,
+          String(body.name),
+          (body.path as string | undefined) ?? null,
+        );
+        state.securityRules.push(created);
+        return doc("securityRules", created);
+      }
       if (url === "/orgs/org/servers/123/background-processes") {
         return doc("backgroundProcesses", daemon(90, String(body.command), String(body.directory)));
       }
@@ -455,6 +488,12 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       if (url.endsWith("/environment")) {
         state.env = String(body.environment);
         return null;
+      }
+      const updatedRule = /\/security-rules\/(\d+)$/.exec(url);
+      if (updatedRule) {
+        const found = state.securityRules.find((rule) => rule.id === Number(updatedRule[1]))!;
+        found.path = (body.path as string | null) ?? null;
+        return doc("securityRules", found);
       }
       if (url.endsWith("/redirect-rules/reorder")) {
         const ids = body.redirects as number[];
@@ -482,6 +521,12 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       const removed = /\/redirect-rules\/(\d+)$/.exec(route(url));
       if (removed)
         state.redirects = state.redirects.filter((rule) => rule.id !== Number(removed[1]));
+      const removedRule = /\/security-rules\/(\d+)$/.exec(route(url));
+      if (removedRule) {
+        state.securityRules = state.securityRules.filter(
+          (rule) => rule.id !== Number(removedRule[1]),
+        );
+      }
     }),
     patch: vi.fn(async (raw: string, body: Record<string, unknown>) => {
       calls.push(["PATCH", raw, body]);

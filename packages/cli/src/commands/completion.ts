@@ -605,7 +605,7 @@ _forge() {
         '--prune[Remove SSH keys that are not in the file]' \\
         '--dry-run[Print the plan and change nothing]' \\
         '--check[Compare with Forge, do not write]' \\
-        '--force[Replace the load balancer nodes even when they match]' \\
+        '--force[Send what apply cannot compare, even when it matches]' \\
         '--storage-provider[Storage provider ID or name]:storage provider:' \\
         '--databases[Database IDs or names]:databases:' \\
         '--retention[Number of backups to keep]:retention:' \\
@@ -903,7 +903,7 @@ complete -c forge -l ssh-port -d "SSH port" -r
 complete -c forge -l tag -d "Tag" -r
 complete -c forge -l dry-run -d "Print the plan and change nothing"
 complete -c forge -l check -d "Compare with Forge, do not write"
-complete -c forge -l force -d "Replace the load balancer nodes even when they match"
+complete -c forge -l force -d "Send what apply cannot compare, even when it matches"
 complete -c forge -l storage-provider -d "Storage provider ID or name" -r
 complete -c forge -l databases -d "Database IDs or names" -r
 complete -c forge -l retention -d "Number of backups to keep" -r

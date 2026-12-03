@@ -17,6 +17,7 @@ import {
   DatabaseSchema,
   DeployScriptSchema,
   RedirectSchema,
+  SecurityRuleSchema,
   SiteFileSchema,
   ScheduledJobSchema,
   WorkerSchema,
@@ -373,6 +374,31 @@ describe("readSiteFile", () => {
     ).toEqual([{ from: "/a", to: "/b", type: "permanent" }]);
   });
 
+  it("needs environment variables in the passwords of security rules", () => {
+    const rule = (password: string, username = "u") => ({
+      name: "staging",
+      credentials: [{ username, password }],
+    });
+    const parse = (securityRules: unknown) => () => parseSiteFile({ ...example, securityRules });
+
+    expect(parse([rule("secret")])).toThrow(ValidationError);
+    expect(parse([rule("{{ not-a-name }}")])).toThrow(ValidationError);
+    expect(parse([rule("{{ A }}"), rule("{{ B }}")])).toThrow(ValidationError);
+    expect(parse([{ name: "x", credentials: [] }])).toThrow(ValidationError);
+    expect(
+      parse([
+        {
+          name: "x",
+          credentials: [
+            { username: "u", password: "{{ A }}" },
+            { username: "u", password: "{{ B }}" },
+          ],
+        },
+      ]),
+    ).toThrow(ValidationError);
+    expect(parse([rule("{{ BASIC_AUTH_PASSWORD }}")])).not.toThrow();
+  });
+
   it("names the file in validation errors", () => {
     vi.mocked(readFileSync).mockReturnValue("{}");
     expect(() => readSiteFile("site.json")).toThrow("Invalid site file site.json");
@@ -418,6 +444,9 @@ describe("site.schema.json", () => {
     );
     expect(Object.keys(schema.properties.redirects.items.properties).toSorted()).toEqual(
       keys(RedirectSchema),
+    );
+    expect(Object.keys(schema.properties.securityRules.items.properties).toSorted()).toEqual(
+      keys(SecurityRuleSchema),
     );
     expect(Object.keys(schema.$defs.database.properties.env.properties).toSorted()).toEqual(
       keys(DatabaseEnvSchema.pipe[0]),

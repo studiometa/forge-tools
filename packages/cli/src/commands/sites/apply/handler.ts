@@ -12,16 +12,18 @@ import { buildPlan, describeChange } from "./plan.ts";
 import { readSiteFile } from "./site-file.ts";
 
 /**
- * `forge sites apply --file site.json [--check]`: make a Forge site match a site file.
- * With `--check`, print the plan and exit 1 when Forge differs, without any change.
+ * `forge sites apply --file site.json [--check] [--force]`: make a Forge site match a site file.
+ * With `--check`, print the plan and exit 1 when Forge differs, without any change. With
+ * `--force`, set the credentials of every declared security rule again.
  */
 export async function sitesApply(
   ctx: CommandContext,
   applyOptions: ApplyOptions = {},
 ): Promise<void> {
-  const usage = "forge sites apply --file <site.json> [--check]";
+  const usage = "forge sites apply --file <site.json> [--check] [--force]";
   const path = ctx.options.file;
   const check = Boolean(ctx.options.check);
+  const force = Boolean(ctx.options.force);
 
   if (typeof path !== "string" || !path) {
     exitWithValidationError("file", usage, ctx.formatter);
@@ -36,7 +38,7 @@ export async function sitesApply(
     if (check) {
       const state = await readRemoteState(file, server_id, execCtx);
       assertCanCreateSite(file, state);
-      const plan = buildPlan(file, state);
+      const plan = buildPlan(file, state, { force });
       const inSync = plan.changes.length === 0;
       if (ctx.formatter.isJson()) {
         ctx.formatter.output({ inSync, changes: plan.changes, warnings: plan.warnings });
@@ -52,6 +54,7 @@ export async function sitesApply(
 
     const applied: string[] = [];
     const plan = await applySiteFile(file, server_id, execCtx, {
+      force,
       ...applyOptions,
       onChange: (change) => {
         applied.push(change.action);

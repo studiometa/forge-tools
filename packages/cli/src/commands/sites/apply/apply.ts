@@ -11,10 +11,12 @@ import {
   createDomain,
   createRedirectRule,
   createScheduledJob,
+  createSecurityRule,
   createSite,
   deleteDaemon,
   deleteRedirectRule,
   deleteScheduledJob,
+  deleteSecurityRule,
   getDatabase,
   getDeploymentScript,
   getDatabaseUser,
@@ -29,6 +31,7 @@ import {
   listDomains,
   listRedirectRules,
   listScheduledJobs,
+  listSecurityRules,
   listServers,
   listSites,
   reorderRedirectRules,
@@ -36,6 +39,7 @@ import {
   updateDomain,
   updateEnv,
   updateNginxConfig,
+  updateSecurityRule,
   updateSite,
 } from "@studiometa/forge-core";
 import type { UpdateSiteData } from "@studiometa/forge-api";
@@ -59,6 +63,7 @@ import {
   redirectKey,
 } from "./plan.ts";
 import { type SiteFile, siteDatabases } from "./site-file.ts";
+import { renderTemplate, templateVariables } from "./template.ts";
 
 /** Error of `apply` that is not a validation error, e.g. a site that never gets installed. */
 export class ApplyError extends CliError {
@@ -158,6 +163,12 @@ export async function readRemoteState(
   if (file.redirects) {
     state.redirects = siteId
       ? (await listRedirectRules({ server_id: serverId, site_id: siteId }, ctx)).data
+      : [];
+  }
+
+  if (file.securityRules) {
+    state.securityRules = siteId
+      ? (await listSecurityRules({ server_id: serverId, site_id: siteId }, ctx)).data
       : [];
   }
 
@@ -273,8 +284,102 @@ export interface ApplyOptions {
   onChange?: (change: Change) => void;
   /** Generate a password; injectable for tests. */
   generatePassword?: () => string;
-  /** Environment variables for the variables of the deploy script; default `process.env`. */
+  /** Set the credentials of every declared security rule, even when the rule matches. */
+  force?: boolean;
+  /**
+   * Environment variables for the passwords of security rules and the variables of the deploy
+   * script; default `process.env`.
+   */
   env?: Readonly<Record<string, string | undefined>>;
+}
+
+type Credentials = Array<{ username: string; password: string }>;
+
+/**
+ * Render the passwords of the security rules that the plan creates or updates, with the
+ * environment variables of the shell. Throws before any change when a variable is missing or empty.
+ */
+export function securityCredentials(
+  file: SiteFile,
+  plan: Plan,
+  env: Readonly<Record<string, string | undefined>>,
+): Map<string, Credentials> {
+  const names = new Set(
+    plan.changes.flatMap((change) =>
+      change.action === "create-security-rule" || change.action === "update-security-rule"
+        ? [change.name]
+        : [],
+    ),
+  );
+  const rules = (file.securityRules ?? []).filter((rule) => names.has(rule.name));
+  const missing = new Set(
+    rules.flatMap((rule) =>
+      rule.credentials.flatMap((credential) =>
+        templateVariables(credential.password).filter((name) => !env[name]),
+      ),
+    ),
+  );
+  if (missing.size > 0) {
+    throw new ValidationError(
+      `Missing environment variables for the passwords of the security rules: ${[...missing].join(", ")}`,
+      "securityRules",
+      ["Set them in the shell or the CI variables that run forge sites apply"],
+    );
+  }
+  const values = env as Readonly<Record<string, string>>;
+  return new Map(
+    rules.map((rule) => [
+      rule.name,
+      rule.credentials.map((credential) => ({
+        username: credential.username,
+        password: renderTemplate(credential.password, values),
+      })),
+    ]),
+  );
+}
+
+/**
+ * Create and update the security rules of the plan, then delete the undeclared ones: a renamed
+ * rule protects the site again before the old one goes away.
+ */
+async function applySecurityRules(
+  plan: Plan,
+  credentials: Map<string, Credentials>,
+  params: { server_id: string; site_id: string },
+  ctx: CliExecutorContext,
+  options: ApplyOptions,
+): Promise<void> {
+  for (const change of plan.changes) {
+    if (change.action === "create-security-rule") {
+      options.onChange?.(change);
+      await createSecurityRule(
+        {
+          ...params,
+          name: change.name,
+          ...(change.path ? { path: change.path } : {}),
+          credentials: credentials.get(change.name)!,
+        },
+        ctx,
+      );
+    } else if (change.action === "update-security-rule") {
+      options.onChange?.(change);
+      await updateSecurityRule(
+        {
+          ...params,
+          id: String(change.id),
+          name: change.name,
+          path: change.to,
+          credentials: credentials.get(change.name)!,
+        },
+        ctx,
+      );
+    }
+  }
+  for (const change of plan.changes) {
+    if (change.action !== "delete-security-rule") continue;
+    options.onChange?.(change);
+    await deleteSecurityRule({ ...params, id: String(change.id) }, ctx);
+  }
 }
 
 /** Forge clones the repository with the key of the server: the git host must accept it. */
@@ -506,7 +611,8 @@ async function applyChanges(
   serverId: string,
   site: Site,
   generatedEnv: Map<string, string>,
-  planOptions: Required<PlanOptions>,
+  planOptions: Required<Pick<PlanOptions, "deployVariables">>,
+  credentials: Map<string, Credentials>,
   ctx: CliExecutorContext,
   options: ApplyOptions,
   newSiteEnv?: Change,
@@ -614,6 +720,8 @@ async function applyChanges(
     await applyRedirects(file.redirects, plan, params, ctx, options);
   }
 
+  await applySecurityRules(plan, credentials, params, ctx, options);
+
   // Create first, then delete: a changed worker runs again before the old one stops.
   for (const change of creations) {
     options.onChange?.(change);
@@ -672,11 +780,15 @@ export async function applySiteFile(
   options: ApplyOptions = {},
 ): Promise<Plan> {
   let state = await readRemoteState(file, serverId, ctx);
+  const env = options.env ?? process.env;
   const planOptions = {
-    deployVariables: renderDeployVariables(file, options.env ?? process.env),
+    force: options.force,
+    deployVariables: renderDeployVariables(file, env),
   };
   const firstPlan = buildPlan(file, state, planOptions);
   let plan = firstPlan;
+  // Before any change: a missing password variable stops apply.
+  securityCredentials(file, firstPlan, env);
   let generatedEnv = new Map<string, string>();
 
   const createSiteChange = plan.changes.find((change) => change.action === "create-site");
@@ -720,6 +832,7 @@ export async function applySiteFile(
   const newSiteEnv = createSiteChange
     ? firstPlan.changes.find((change) => change.action === "add-env" && change.replace)
     : undefined;
+  const credentials = securityCredentials(file, plan, env);
   await applyChanges(
     file,
     plan,
@@ -728,6 +841,7 @@ export async function applySiteFile(
     site,
     generatedEnv,
     planOptions,
+    credentials,
     ctx,
     options,
     newSiteEnv,
