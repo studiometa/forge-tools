@@ -64,6 +64,8 @@ ${colors.bold("SITE FILE:")}
                                           template variables such as {{PATH}}, {{SITE_ID}},
                                           {{PROXY_PASS}}: rendered for the site, written
                                           when it differs (an unknown variable exits 3)
+    pushToDeploy                          true or false: deploy on a push to the branch
+    deploymentRetention                   Releases to keep (1 to 100), zero-downtime sites only
     workers, schedule                     Create missing ones, delete the ones of the site
                                           that the file does not declare ([] deletes all).
                                           Commands (and worker directories) may use

@@ -32,6 +32,7 @@ import {
   updateNginxConfig,
   updateSite,
 } from "@studiometa/forge-core";
+import type { UpdateSiteData } from "@studiometa/forge-api";
 
 import type { CliExecutorContext } from "../../../context.ts";
 import { CliError, ValidationError } from "../../../errors.ts";
@@ -441,11 +442,13 @@ async function applyChanges(
     switch (change.action) {
       case "update-site": {
         options.onChange?.(change);
-        const update: Record<string, string> = {};
+        const update: UpdateSiteData = {};
         for (const { field, to } of change.changes) {
           if (field === "php_version") update.php_version = to;
           if (field === "web_directory") update.directory = to;
           if (field === "branch") update.repository_branch = to;
+          if (field === "push_to_deploy") update.push_to_deploy = to === "true";
+          if (field === "deployment_retention") update.deployment_retention = Number(to);
         }
         await updateSite({ ...params, ...update }, ctx);
         break;
@@ -602,6 +605,9 @@ export async function applySiteFile(
           : {}),
         ...(settings.repository ? { repository: settings.repository } : {}),
         ...(settings.branch ? { branch: settings.branch } : {}),
+        ...(settings.push_to_deploy !== undefined
+          ? { push_to_deploy: settings.push_to_deploy }
+          : {}),
         ...database.ids,
       },
       ctx,

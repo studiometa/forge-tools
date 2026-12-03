@@ -485,6 +485,21 @@ describe("applySiteFile", () => {
     expect(state.env).not.toContain("production");
   });
 
+  it("updates push to deploy and the deployment retention of the site", async () => {
+    const { ctx, calls } = fakeForge({
+      sites: [site(456, "a.example.com", { zero_downtime_deployments: true })],
+    });
+    await applySiteFile(
+      { server: 123, domain: "a.example.com", pushToDeploy: true, deploymentRetention: 5 },
+      "123",
+      ctx,
+    );
+
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      ["PUT", "/orgs/org/servers/123/sites/456", { push_to_deploy: true, deployment_retention: 5 }],
+    ]);
+  });
+
   it("creates the database and user, and writes the password into the .env only", async () => {
     const { ctx, calls, state } = fakeForge({
       sites: [site(456, "a.example.com")],
@@ -587,6 +602,7 @@ describe("applySiteFile", () => {
         url: "https://git.example.com/group/a.git",
         branch: "main",
       },
+      pushToDeploy: false,
       database: { name: "example", user: "example" },
       env: { APP_ENV: "production" },
       workers: [
@@ -625,6 +641,7 @@ describe("applySiteFile", () => {
       source_control_provider: "custom",
       repository: "https://git.example.com/group/a.git",
       branch: "main",
+      push_to_deploy: false,
       database_id: 70,
       database_user_id: 71,
     });

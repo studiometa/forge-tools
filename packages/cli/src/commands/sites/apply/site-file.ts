@@ -158,6 +158,8 @@ export const SiteFileSchema = v.strictObject({
   ),
   env: v.optional(v.record(envName, v.union([v.string(), v.number(), v.boolean()]))),
   nginx: v.optional(text),
+  pushToDeploy: v.optional(v.boolean()),
+  deploymentRetention: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
   workers: v.optional(v.array(WorkerSchema)),
   schedule: v.optional(v.array(ScheduledJobSchema)),
 });

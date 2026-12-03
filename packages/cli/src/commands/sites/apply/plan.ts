@@ -84,6 +84,7 @@ export interface SiteSettings {
   source_control_provider?: string;
   repository?: string;
   branch?: string;
+  push_to_deploy?: boolean;
 }
 
 export type Change =
@@ -252,6 +253,7 @@ function planSite(file: SiteFile, site: Site | null, changes: Change[], warnings
         source_control_provider: file.repository?.provider,
         repository: file.repository?.url,
         branch: file.repository?.branch,
+        push_to_deploy: file.pushToDeploy,
       },
     });
     return;
@@ -278,6 +280,27 @@ function planSite(file: SiteFile, site: Site | null, changes: Change[], warnings
       from: site.repository?.branch ?? null,
       to: file.repository.branch,
     });
+  }
+  if (file.pushToDeploy !== undefined && Boolean(site.quick_deploy) !== file.pushToDeploy) {
+    updates.push({
+      field: "push_to_deploy",
+      from: String(Boolean(site.quick_deploy)),
+      to: String(file.pushToDeploy),
+    });
+  }
+  if (file.deploymentRetention !== undefined) {
+    // Forge keeps releases only with zero-downtime deployments: it ignores the value otherwise.
+    if (!site.zero_downtime_deployments) {
+      warnings.push(
+        "deploymentRetention applies only to a site with zero-downtime deployments: apply does not change it.",
+      );
+    } else if (site.deployment_retention !== file.deploymentRetention) {
+      updates.push({
+        field: "deployment_retention",
+        from: site.deployment_retention == null ? null : String(site.deployment_retention),
+        to: String(file.deploymentRetention),
+      });
+    }
   }
   if (updates.length > 0) {
     changes.push({ action: "update-site", changes: updates });
