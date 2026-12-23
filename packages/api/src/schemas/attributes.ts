@@ -212,7 +212,8 @@ export const CertificateAttributesSchema = v.object({
   preferred_chain: v.nullable(v.string()),
   request_status: v.string(),
   status: v.string(),
-  active: v.optional(v.boolean()),
+  // null in the response of a creation, although the OpenAPI file says boolean.
+  active: v.optional(v.nullable(v.boolean())),
   created_at: v.string(),
   updated_at: v.string(),
 });
