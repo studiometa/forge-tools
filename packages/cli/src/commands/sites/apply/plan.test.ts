@@ -770,6 +770,111 @@ describe("buildPlan", () => {
   });
 });
 
+describe("buildPlan with an isolated site", () => {
+  const HOME = "/home/my-app/i.example.com";
+  const isolated = site(470, "i.example.com", {
+    isolated: true,
+    user: "my-app",
+    root_directory: HOME,
+    web_directory: `${HOME}/public`,
+  });
+  const file: SiteFile = {
+    server: "web-1",
+    domain: "i.example.com",
+    isolatedUser: "my-app",
+    workers: [{ command: "node server.js", processes: 1 }],
+    schedule: [{ command: "node {{ FORGE_SITE_PATH }}/cron.js", frequency: "hourly" }],
+  };
+
+  function state(overrides: Partial<RemoteState> = {}): RemoteState {
+    return {
+      serverId: "123",
+      sites: [...sites, isolated],
+      site: isolated,
+      daemons: [],
+      jobs: [],
+      ...overrides,
+    };
+  }
+
+  it("creates the site, its workers and its jobs with the isolated user", () => {
+    const plan = buildPlan({ ...file, type: "other" }, state({ sites, site: null }));
+
+    expect(plan.changes.map(describeChange)).toEqual([
+      "+ create site i.example.com (type: other, isolated_user: my-app)",
+      `+ create worker: node server.js (directory: ${HOME}, processes: 1, user: my-app)`,
+      "+ create scheduled job: node {{ FORGE_SITE_PATH }}/cron.js (hourly, user: my-app, variables rendered once the site exists)",
+    ]);
+  });
+
+  it("finds no change when the workers and the jobs run as the isolated user", () => {
+    const plan = buildPlan(
+      file,
+      state({
+        daemons: [daemon(1, "node server.js", HOME, { user: "my-app" })],
+        jobs: [job(2, `node ${HOME}/cron.js`, { user: "my-app", frequency: "Hourly" })],
+      }),
+    );
+
+    expect(plan).toEqual({ changes: [], warnings: [] });
+  });
+
+  it("replaces the workers and the jobs of the site that run as forge", () => {
+    const remote = state({
+      daemons: [daemon(1, "node server.js", HOME)],
+      jobs: [job(2, `node ${HOME}/cron.js`, { frequency: "Hourly" })],
+    });
+    const expected = [
+      `+ create worker: node server.js (directory: ${HOME}, processes: 1, user: my-app)`,
+      `- delete worker 1: node server.js (directory: ${HOME}, processes: 1)`,
+      `+ create scheduled job: node ${HOME}/cron.js (hourly, user: my-app)`,
+      `- delete scheduled job 2: node ${HOME}/cron.js (hourly * * * * *)`,
+    ];
+
+    expect(buildPlan(file, remote).changes.map(describeChange)).toEqual(expected);
+    // The user of the site on Forge counts, also when the file does not declare it.
+    expect(
+      buildPlan({ ...file, isolatedUser: undefined }, remote).changes.map(describeChange),
+    ).toEqual(expected);
+  });
+
+  it("deletes the workers and the jobs of the isolated user that the file does not declare", () => {
+    const plan = buildPlan(
+      { ...file, workers: [], schedule: [] },
+      state({
+        daemons: [
+          daemon(1, "node old.js", HOME, { user: "my-app" }),
+          daemon(3, "node other.js", "/home/other/o.example.com", { user: "other" }),
+        ],
+        jobs: [job(2, `node ${HOME}/old.js`, { user: "my-app" })],
+      }),
+    );
+
+    expect(plan.changes.map(describeChange)).toEqual([
+      `- delete worker 1: node old.js (directory: ${HOME}, processes: 1, user: my-app)`,
+      `- delete scheduled job 2: node ${HOME}/old.js (minutely * * * * *, user: my-app)`,
+    ]);
+  });
+
+  it("warns when the site has another user, which apply does not change", () => {
+    const { workers: _workers, schedule: _schedule, ...siteOnly } = file;
+
+    expect(buildPlan({ ...siteOnly, isolatedUser: "other" }, state())).toEqual({
+      changes: [],
+      warnings: [
+        "Isolated user differs on Forge (my-app): apply does not change the user of a site.",
+      ],
+    });
+    expect(buildPlan({ ...siteOnly, domain: "a.example.com" }, sharedServer())).toEqual({
+      changes: [],
+      warnings: [
+        "Site is not isolated on Forge (user forge): apply does not change the user of a site.",
+      ],
+    });
+    expect(buildPlan({ ...siteOnly, isolatedUser: undefined }, state()).warnings).toEqual([]);
+  });
+});
+
 describe("relative directories from Forge", () => {
   it("reads a relative web directory against the site root", () => {
     const relative = site(456, "a.example.com", { root_directory: "/", web_directory: "/public" });

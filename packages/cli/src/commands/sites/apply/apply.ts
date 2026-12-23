@@ -58,6 +58,7 @@ import {
   type PlanOptions,
   type RemoteState,
   type Site,
+  DEFAULT_SITE_USER,
   activeRedirects,
   buildPlan,
   databaseEnvKeys,
@@ -382,9 +383,15 @@ async function applySecurityRules(
   }
 }
 
-/** Forge clones the repository with the key of the server: the git host must accept it. */
-const REPOSITORY_HINT = (serverId: string) =>
-  `Check that the git host accepts the key of the server: forge servers public-key ${serverId}`;
+/**
+ * Forge clones the repository with the key of the server: the git host must accept it. The user
+ * of an isolated site does not have this key.
+ */
+function repositoryHint(file: SiteFile, serverId: string): string {
+  return file.isolatedUser
+    ? "An isolated user does not have the key of the server: create the site without repository, then add a deploy key (forge deploy-key create) and set the repository (forge git update)"
+    : `Check that the git host accepts the key of the server: forge servers public-key ${serverId}`;
+}
 
 const defaultSleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -423,7 +430,7 @@ async function waitForSite(
     (site) =>
       new ApplyError(`Site ${site.name} is still ${site.status} on Forge`, [
         "Run forge sites apply again once the site is installed",
-        ...(file.repository ? [REPOSITORY_HINT(serverId)] : []),
+        ...(file.repository ? [repositoryHint(file, serverId)] : []),
       ]),
     options,
   );
@@ -734,7 +741,7 @@ async function applyChanges(
           site_id: site.id,
           name: change.command.slice(0, 255),
           command: change.command,
-          user: "forge",
+          user: change.user ?? DEFAULT_SITE_USER,
           directory: change.directory,
           processes: change.processes,
         },
@@ -745,7 +752,7 @@ async function applyChanges(
         {
           ...params,
           command: change.command,
-          user: "forge",
+          user: change.user ?? DEFAULT_SITE_USER,
           frequency: change.frequency,
           ...(change.cron ? { cron: change.cron } : {}),
         },
@@ -817,6 +824,9 @@ export async function applySiteFile(
         ...(settings.branch ? { branch: settings.branch } : {}),
         ...(settings.push_to_deploy !== undefined
           ? { push_to_deploy: settings.push_to_deploy }
+          : {}),
+        ...(settings.isolated_user
+          ? { is_isolated: true, isolated_user: settings.isolated_user }
           : {}),
         ...database.ids,
       },

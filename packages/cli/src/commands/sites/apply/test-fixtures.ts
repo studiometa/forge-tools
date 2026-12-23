@@ -451,7 +451,15 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       calls.push(["POST", raw, body]);
       const url = route(raw);
       if (url === "/orgs/org/servers/123/sites") {
-        const created = site(999, String(body.name), { status: "installing" });
+        const name = String(body.name);
+        const user = body.is_isolated ? String(body.isolated_user) : "forge";
+        const created = site(999, name, {
+          status: "installing",
+          isolated: Boolean(body.is_isolated),
+          user,
+          root_directory: `/home/${user}/${name}`,
+          web_directory: `/home/${user}/${name}/public`,
+        });
         state.sites.push(created);
         state.wwwRedirects[created.id] = String(body.www_redirect_type);
         state.wildcards[created.id] = Boolean(body.allow_wildcard_subdomains);

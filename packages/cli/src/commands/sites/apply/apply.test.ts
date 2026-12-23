@@ -1101,6 +1101,76 @@ describe("applySiteFile repository hint", () => {
   });
 });
 
+describe("applySiteFile with an isolated user", () => {
+  const file: SiteFile = {
+    server: 123,
+    domain: "a.example.com",
+    type: "other",
+    isolatedUser: "my-app",
+  };
+  const options = { sleep: async () => {}, pollIntervalMs: 10, timeoutMs: 10 };
+
+  it("creates the site, then its worker and its scheduled job, with this user", async () => {
+    const { ctx, calls } = fakeForge();
+    await applySiteFile(
+      {
+        ...file,
+        workers: [{ command: "node {{ FORGE_SITE_PATH }}/server.js", processes: 1 }],
+        schedule: [{ command: "node {{ FORGE_SITE_PATH }}/cron.js", frequency: "hourly" }],
+      },
+      "123",
+      ctx,
+      options,
+    );
+
+    const home = "/home/my-app/a.example.com";
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      [
+        "POST",
+        "/orgs/org/servers/123/sites",
+        expect.objectContaining({ is_isolated: true, isolated_user: "my-app" }),
+      ],
+      [
+        "POST",
+        "/orgs/org/servers/123/background-processes",
+        expect.objectContaining({
+          command: `node ${home}/server.js`,
+          user: "my-app",
+          directory: home,
+        }),
+      ],
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/999/scheduled-jobs",
+        expect.objectContaining({ command: `node ${home}/cron.js`, user: "my-app" }),
+      ],
+    ]);
+  });
+
+  it("does not send the isolation keys without an isolated user", async () => {
+    const { ctx, calls } = fakeForge();
+    await applySiteFile({ ...file, isolatedUser: undefined }, "123", ctx, options);
+
+    const [[, , body]] = calls.filter(([method]) => method === "POST");
+    expect(body).not.toHaveProperty("is_isolated");
+    expect(body).not.toHaveProperty("isolated_user");
+  });
+
+  it("points to a deploy key when a site with a repository is not installed", async () => {
+    const { ctx } = fakeForge({ newSiteStatuses: ["installing", "installing"] });
+    const error = await applySiteFile(
+      { ...file, repository: { provider: "custom", url: "git@git.example.com:group/a.git" } },
+      "123",
+      ctx,
+      options,
+    ).catch((caught: unknown) => caught);
+
+    expect((error as ApplyError).hints).toContainEqual(
+      expect.stringContaining("forge deploy-key create"),
+    );
+  });
+});
+
 describe("fakeForge", () => {
   it("rejects a route it does not know", async () => {
     const { client } = fakeForge();

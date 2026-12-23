@@ -185,6 +185,7 @@ forge sites apply --file site.json --force  # Also set the security rule passwor
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `server`, `domain`                          | Find the server and the site by exact name (never a partial match, with or without `--exact`). `server` can also be an ID                                                                                                                                                                                                           |
 | `type`, `php`, `webDirectory`, `repository` | Create the site when it is missing (`type` is then required) and wait until Forge installs it. On an existing site, update `php`, `webDirectory` and the branch                                                                                                                                                                     |
+| `isolatedUser`                              | Create the site isolated, with this Linux user (lowercase letters, digits, `-` and `_`, at most 32 characters). The workers and scheduled jobs of the site run as this user. On an existing site, the plan warns when the user differs: Forge cannot change it (see below)                                                          |
 | `aliases`                                   | Add the missing aliases. Never remove one                                                                                                                                                                                                                                                                                           |
 | `wwwRedirect`                               | `to-www`, `from-www` or `none`. Create the site with this redirect. On an existing site, update the redirect of the primary domain when it differs. Aliases always get `none`                                                                                                                                                       |
 | `wildcards`                                 | `true` or `false`: "Allow wildcard subdomains" (`*.example.com`). Create the site with this setting. On an existing site, update the primary domain when it differs (see below). Aliases always get `false`                                                                                                                         |
@@ -281,10 +282,27 @@ When `apply` creates the site, the site file owns the whole `.env`: once Forge i
 
 Spaces inside the braces are allowed (`{{ SITE_ID }}`). An unknown variable is an error (exit `3`). On a new site, `apply` writes the file after Forge installs the site. On an existing site, the plan shows the diff from Forge to the rendered file (CRLF and the final newline do not count), and `apply` writes it. When `apply` also changes the site or its aliases, it reads the site again and renders the file with the new values. Forge returns the full `server` block on old servers and only its content on recent ones: write the file in the same form as `forge nginx get` prints it.
 
-Forge clones the repository when it creates the site, with the key of the `forge` user of the server. Add this key to the git host (for example as a deploy key) before `apply` creates the site:
+Forge clones the repository when it creates the site, with the key of the `forge` user of the server (an isolated site needs a deploy key, see below). Add this key to the git host (for example as a deploy key) before `apply` creates the site:
 
 ```bash
 forge servers public-key web-1 > server.pub   # The key only; --format json gives { "public_key": "..." }
+```
+
+By default, all the sites of a server run as the `forge` user, so one application can read the `.env` of another. With `isolatedUser`, Forge creates the site with its own Linux user, in `/home/<user>/<domain>`:
+
+```json
+{ "server": "web-1", "domain": "app.example.com", "type": "other", "isolatedUser": "my-app" }
+```
+
+- Give each site its own user: two sites with the same user can read the files of each other. The `forge` user can read the files of every isolated user.
+- Forge sets the user only when it creates the site. To isolate an existing site, create a new one.
+- The workers and scheduled jobs of an isolated site run as its user, also when the file has no `isolatedUser`. `apply` replaces the ones of the site that run as `forge`.
+- An isolated user does not have the key of the server, so it cannot clone a private repository over SSH with it, and Forge removes a new site when its first clone fails. Create the site without `repository`, add its [deploy key](https://forge.laravel.com/docs/sites/repository-access#isolated-sites) to the git host, set the repository, then add `repository` to the site file:
+
+```bash
+forge sites apply --file config/forge/production/site.json   # Without "repository"
+forge deploy-key create --server <id> --site <id>            # Add this key to the git host
+forge git update --server <id> --site <id> --provider custom --repository git@git.example.com:acme/app.git --branch main
 ```
 
 The commands of `workers` and `schedule`, and the `directory` of a worker, can use variables named after the [environment variables of the Forge deploy script](https://forge.laravel.com/docs/sites/deployments#environment-variables). Only the values that stay the same between deployments are available:
@@ -296,7 +314,7 @@ The commands of `workers` and `schedule`, and the `directory` of a worker, can u
 | `{{FORGE_SERVER_ID}}`   | Server ID (`123`)                                                                                                            |
 | `{{FORGE_SITE_ID}}`     | Site ID (`456`)                                                                                                              |
 | `{{FORGE_SITE_PATH}}`   | Deployment path: the site folder, or its `current` folder with zero-downtime deployments (`/home/forge/example.com/current`) |
-| `{{FORGE_SITE_USER}}`   | Site user (`forge`)                                                                                                          |
+| `{{FORGE_SITE_USER}}`   | Site user (`forge`, or the isolated user)                                                                                    |
 | `{{FORGE_SITE_BRANCH}}` | Branch of the site repository (an error when the site has none)                                                              |
 
 The syntax and the rules are the same as in the Nginx file: spaces inside the braces are allowed and an unknown variable is an error (exit `3`). Only the variables are rendered: the rest of the command goes to Forge byte for byte, so `$(date)`, `~`, `$HOME`, `$FORGE_PHP`, quotes, `&&` and globs stay for the shell. A relative `artisan` stays relative: a scheduled job does not run in the site folder, so write `{{ FORGE_SITE_PATH }}/artisan`. On a new site, the plan shows the commands with their variables, `(variables rendered once the site exists)`, and `apply` renders them after Forge installs the site.

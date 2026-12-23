@@ -87,6 +87,29 @@ describe("parseSiteFile", () => {
     ]);
   });
 
+  it("accepts an isolated user that Forge accepts, and refuses another name", () => {
+    for (const isolatedUser of ["app", "my-app_2", "a".repeat(32)]) {
+      expect(parseSiteFile({ server: 1, domain: "example.com", isolatedUser }).isolatedUser).toBe(
+        isolatedUser,
+      );
+    }
+    for (const isolatedUser of [
+      "",
+      "2app",
+      "My-app",
+      "my.app",
+      "app\n",
+      "a".repeat(33),
+      "forge",
+      "root",
+      true,
+    ]) {
+      expect(issues({ server: 1, domain: "example.com", isolatedUser })).toEqual([
+        expect.stringMatching(/^isolatedUser: /),
+      ]);
+    }
+  });
+
   it("defaults the number of processes of a worker to 1", () => {
     const file = parseSiteFile({ ...example, workers: [{ command: "php artisan horizon" }] });
     expect(file.workers).toEqual([{ command: "php artisan horizon", processes: 1 }]);
@@ -460,6 +483,15 @@ describe("site.schema.json", () => {
     expect(list.then.items.properties.env.required.toSorted()).toEqual(
       keys(DatabaseEnvSchema.pipe[0]),
     );
+  });
+
+  it("has the same rules for the isolated user as the valibot schema", () => {
+    const [, regex, maxLength] = SiteFileSchema.entries.isolatedUser.wrapped.pipe;
+    expect(schema.properties.isolatedUser).toMatchObject({
+      pattern: regex.requirement.source,
+      maxLength: maxLength.requirement,
+      not: { enum: ["forge", "root"] },
+    });
   });
 
   it("has the same enums as the valibot schema", () => {

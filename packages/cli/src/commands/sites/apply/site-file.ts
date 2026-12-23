@@ -56,6 +56,17 @@ export const SCHEDULE_FREQUENCIES = [
   "custom",
 ] as const;
 
+/** The Forge rule for the name of an isolated user, without the users of every server. */
+const isolatedUser = v.pipe(
+  v.string(),
+  v.regex(
+    /^[a-z][-a-z0-9_]*$/,
+    "must start with a lowercase letter, then lowercase letters, digits, - or _",
+  ),
+  v.maxLength(32, "must have at most 32 characters"),
+  v.check((name) => name !== "forge" && name !== "root", "must not be forge or root"),
+);
+
 export const WorkerSchema = v.strictObject({
   command: text,
   processes: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)), 1),
@@ -244,6 +255,7 @@ export const SiteFileSchema = v.strictObject({
   wwwRedirect: v.optional(v.picklist(WWW_REDIRECT_TYPES)),
   wildcards: v.optional(v.boolean()),
   type: v.optional(v.picklist(SITE_TYPES)),
+  isolatedUser: v.optional(isolatedUser),
   php: v.optional(v.pipe(v.string(), v.regex(/^php\d+$/, "php must look like php83"))),
   webDirectory: v.optional(text),
   repository: v.optional(

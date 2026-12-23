@@ -132,6 +132,8 @@ export interface SiteSettings {
   repository?: string;
   branch?: string;
   push_to_deploy?: boolean;
+  /** The Linux user of an isolated site; absent for a site of `forge`. */
+  isolated_user?: string;
 }
 
 export type Change =
@@ -181,6 +183,8 @@ export type Change =
       command: string;
       directory: string;
       processes: number;
+      /** The user of an isolated site; absent for `forge`. */
+      user?: string;
       /** The site does not exist yet: the variables of the file are rendered once it exists. */
       rendersLater?: true;
     }
@@ -190,12 +194,16 @@ export type Change =
       command: string;
       directory: string | null;
       processes: number;
+      /** The user on Forge; absent for `forge`. */
+      user?: string;
     }
   | {
       action: "create-job";
       command: string;
       frequency: string;
       cron?: string;
+      /** The user of an isolated site; absent for `forge`. */
+      user?: string;
       /** The site does not exist yet: the variables of the file are rendered once it exists. */
       rendersLater?: true;
     }
@@ -226,6 +234,8 @@ export type Change =
       frequency: string;
       cron: string;
       onSite: boolean;
+      /** The user on Forge; absent for `forge`. */
+      user?: string;
     };
 
 export interface Plan {
@@ -274,9 +284,22 @@ function normalizeFrequency(frequency: string): string {
   return frequency.trim().toLowerCase();
 }
 
-/** The path a declared site uses before it exists, from its domain. */
+/** The user of every site that is not isolated. */
+export const DEFAULT_SITE_USER = "forge";
+
+/** The user that runs the workers and the scheduled jobs of a site, before or after it exists. */
+function siteUser(file: SiteFile, site: Site | null): string {
+  return site?.user ?? file.isolatedUser ?? DEFAULT_SITE_USER;
+}
+
+/** The `user` of a change: only a user other than `forge` shows in the plan. */
+function changeUser(user: string): { user?: string } {
+  return user === DEFAULT_SITE_USER ? {} : { user };
+}
+
+/** The path a declared site uses before it exists, from its user and its domain. */
 function plannedWorkDirectory(file: SiteFile): string {
-  return `/home/forge/${file.domain}`;
+  return siteHome({ user: siteUser(file, null), name: file.domain });
 }
 
 function sameName(a: string, b: string): boolean {
@@ -319,6 +342,7 @@ function planSite(file: SiteFile, site: Site | null, changes: Change[], warnings
         repository: file.repository?.url,
         branch: file.repository?.branch,
         push_to_deploy: file.pushToDeploy,
+        isolated_user: file.isolatedUser,
       },
     });
     return;
@@ -384,6 +408,15 @@ function planSite(file: SiteFile, site: Site | null, changes: Change[], warnings
   if (file.type && site.app_type && !sameName(site.app_type, file.type)) {
     warnings.push(
       `Site type differs on Forge (${site.app_type}): apply does not change the type of a site.`,
+    );
+  }
+  if (file.isolatedUser && !site.isolated) {
+    warnings.push(
+      `Site is not isolated on Forge (user ${site.user}): apply does not change the user of a site.`,
+    );
+  } else if (file.isolatedUser && site.user !== file.isolatedUser) {
+    warnings.push(
+      `Isolated user differs on Forge (${site.user}): apply does not change the user of a site.`,
     );
   }
 }
@@ -682,6 +715,7 @@ function planWorkers(
   if (!file.workers) return;
   const site = state.site;
   const workDirectory = site ? siteWorkDirectory(site) : plannedWorkDirectory(file);
+  const user = siteUser(file, site);
 
   const declared = file.workers.map((worker) => {
     const rendersLater =
@@ -698,7 +732,7 @@ function planWorkers(
       directory,
       processes: worker.processes,
       rendersLater,
-      key: [canonicalCommand(command), directory, worker.processes, "forge"].join("\n"),
+      key: [canonicalCommand(command), directory, worker.processes, user].join("\n"),
     };
   });
 
@@ -738,6 +772,7 @@ function planWorkers(
       command: worker.command,
       directory: worker.directory,
       processes: worker.processes,
+      ...changeUser(user),
       ...(worker.rendersLater ? { rendersLater: true as const } : {}),
     });
   }
@@ -751,6 +786,7 @@ function planWorkers(
         command: daemon.command,
         directory: daemon.directory,
         processes: daemon.processes,
+        ...changeUser(daemon.user),
       });
     } else {
       warnings.push(
@@ -768,6 +804,7 @@ function planSchedule(
 ): void {
   if (!file.schedule) return;
   const site = state.site;
+  const user = siteUser(file, site);
 
   const declared = file.schedule.map((job) => {
     // Forge runs the command in a shell: create it as the file writes it, with only the
@@ -781,7 +818,7 @@ function planSchedule(
       rendersLater: !site && hasVariables(job.command),
       key: [
         canonicalCommand(command),
-        "forge",
+        user,
         frequency,
         frequency === "custom" ? job.cron : "",
       ].join("\n"),
@@ -821,6 +858,7 @@ function planSchedule(
       command: job.command,
       frequency: job.frequency,
       ...(job.frequency === "custom" ? { cron: job.cron } : {}),
+      ...changeUser(user),
       ...(job.rendersLater ? { rendersLater: true as const } : {}),
     });
   }
@@ -834,6 +872,7 @@ function planSchedule(
         frequency: job.frequency,
         cron: job.cron,
         onSite,
+        ...changeUser(job.user),
       });
     } else {
       warnings.push(
@@ -879,6 +918,10 @@ export function buildPlan(file: SiteFile, state: RemoteState, options: PlanOptio
   planSchedule(file, state, changes, warnings);
 
   return { changes, warnings };
+}
+
+function describeUser(user: string | undefined): string {
+  return user ? `, user: ${user}` : "";
 }
 
 const RENDERS_LATER = ", variables rendered once the site exists";
@@ -947,13 +990,13 @@ export function describeChange(change: Change): string {
     case "activate-certificate":
       return describeCertificateChange(change);
     case "create-worker":
-      return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${change.rendersLater ? RENDERS_LATER : ""})`;
+      return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${describeUser(change.user)}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-worker":
-      return `- delete worker ${change.id}: ${change.command} (directory: ${quoted(change.directory)}, processes: ${change.processes})`;
+      return `- delete worker ${change.id}: ${change.command} (directory: ${quoted(change.directory)}, processes: ${change.processes}${describeUser(change.user)})`;
     case "create-job":
-      return `+ create scheduled job: ${change.command} (${change.frequency}${change.cron ? ` ${change.cron}` : ""}${change.rendersLater ? RENDERS_LATER : ""})`;
+      return `+ create scheduled job: ${change.command} (${change.frequency}${change.cron ? ` ${change.cron}` : ""}${describeUser(change.user)}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-job":
-      return `- delete scheduled job ${change.id}: ${change.command} (${change.frequency.toLowerCase()} ${change.cron})`;
+      return `- delete scheduled job ${change.id}: ${change.command} (${change.frequency.toLowerCase()} ${change.cron}${describeUser(change.user)})`;
   }
 }
 
