@@ -50,6 +50,9 @@ ${colors.bold("SITE FILE:")}
   Only "server" (exact name or ID) and "domain" (exact site name) are required.
   A key that is absent is not managed: apply does not read or change it.
     type, php, webDirectory, repository   Create the site, or update php, web directory, branch
+    isolatedUser                          Create the site isolated, with this Linux user, which
+                                          also runs its workers and scheduled jobs (only at
+                                          the creation: Forge cannot change it later)
     aliases                               Add missing aliases, never remove one
     wwwRedirect                           to-www, from-www or none: the www redirect of
                                           the primary domain

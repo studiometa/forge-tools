@@ -202,6 +202,15 @@ describe("applyLoadBalancerFile with a certificate", () => {
       "POST /orgs/org/servers/300/sites/900/domains/900/certificates",
       "POST /orgs/org/servers/300/sites/900/domains/90000/certificates",
     ]);
+    const settings = { verification_method: "http-01", key_type: "ecdsa" };
+    expect(
+      writes(calls)
+        .slice(2)
+        .map(([, , body]) => body),
+    ).toEqual([
+      { type: "letsencrypt", letsencrypt: settings },
+      { type: "letsencrypt", letsencrypt: settings },
+    ]);
   });
 
   it("activates an installed certificate and reads only the domains of the file", async () => {

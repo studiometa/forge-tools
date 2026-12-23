@@ -60,6 +60,13 @@
         "custom"
       ]
     },
+    "isolatedUser": {
+      "description": "Linux user of an isolated site, used to create the site. Its workers and scheduled jobs run as this user. Forge cannot change it later.",
+      "type": "string",
+      "pattern": "^[a-z][-a-z0-9_]*$",
+      "maxLength": 32,
+      "not": { "enum": ["forge", "root"] }
+    },
     "php": {
       "description": "PHP version, e.g. php83.",
       "type": "string",

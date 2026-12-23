@@ -42,7 +42,7 @@ import {
   updateSecurityRule,
   updateSite,
 } from "@studiometa/forge-core";
-import type { UpdateSiteData } from "@studiometa/forge-api";
+import { type UpdateSiteData, isForgeApiError } from "@studiometa/forge-api";
 
 import type { CliExecutorContext } from "../../../context.ts";
 import { ApplyError, ValidationError } from "../../../errors.ts";
@@ -58,6 +58,7 @@ import {
   type PlanOptions,
   type RemoteState,
   type Site,
+  DEFAULT_SITE_USER,
   activeRedirects,
   buildPlan,
   databaseEnvKeys,
@@ -382,9 +383,28 @@ async function applySecurityRules(
   }
 }
 
-/** Forge clones the repository with the key of the server: the git host must accept it. */
-const REPOSITORY_HINT = (serverId: string) =>
-  `Check that the git host accepts the key of the server: forge servers public-key ${serverId}`;
+/**
+ * Forge clones the repository with the key of the server, also on an isolated site: its user gets
+ * a copy of this key. The git host must accept it.
+ */
+function repositoryHint(serverId: string): string {
+  return `Check that the git host accepts the key of the server: forge servers public-key ${serverId}`;
+}
+
+/** What to do with a database user whose generated password never got into a .env. */
+function lostPasswordHints(user: string): string[] {
+  return [
+    `The database user ${user} exists on Forge, but its password was not saved`,
+    `Delete the database user ${user} on Forge before you run forge sites apply again`,
+  ];
+}
+
+/** The hints for each database user that this run created before it stopped. */
+function createdUserHints(plan: Plan): string[] {
+  return plan.changes.flatMap((change) =>
+    change.action === "create-database-user" ? lostPasswordHints(change.name) : [],
+  );
+}
 
 const defaultSleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -411,22 +431,83 @@ export async function waitForInstalled<T extends { status: string }>(
   }
 }
 
+/**
+ * Wait until Forge installs a new site. Forge deletes the site and its isolated user a few
+ * seconds after a first clone that fails: the site is then not found.
+ */
 async function waitForSite(
   file: SiteFile,
+  plan: Plan,
   serverId: string,
   siteId: string,
   ctx: CliExecutorContext,
   options: ApplyOptions,
 ): Promise<void> {
   await waitForInstalled(
-    async () => (await getSite({ server_id: serverId, site_id: siteId }, ctx)).data,
+    async () => {
+      try {
+        return (await getSite({ server_id: serverId, site_id: siteId }, ctx)).data;
+      } catch (error) {
+        if (!isForgeApiError(error) || error.status !== 404) throw error;
+        throw new ApplyError(
+          `Forge removed the new site ${file.domain} during its installation${file.repository ? ", most probably because the clone of the repository failed" : ""}`,
+          [
+            ...(file.repository ? [repositoryHint(serverId)] : []),
+            ...createdUserHints(plan),
+            "Then run forge sites apply again",
+          ],
+          error,
+        );
+      }
+    },
     (site) =>
       new ApplyError(`Site ${site.name} is still ${site.status} on Forge`, [
         "Run forge sites apply again once the site is installed",
-        ...(file.repository ? [REPOSITORY_HINT(serverId)] : []),
+        ...(file.repository ? [repositoryHint(serverId)] : []),
+        ...createdUserHints(plan),
       ]),
     options,
   );
+}
+
+/** The answer of Forge to an update of the .env just after the creation of a site. */
+const ENV_NOT_READY =
+  "The .env file could not be updated. If the site was recently created, please wait at least 60 seconds and try again.";
+const ENV_RETRY_INTERVAL_MS = 10_000;
+const ENV_RETRY_TIMEOUT_MS = 120_000;
+
+/**
+ * Write the .env of a site created in this run. Forge refuses it for about a minute after it
+ * installed the site: try again on this answer only.
+ */
+async function writeNewSiteEnv(
+  params: { server_id: string; site_id: string },
+  content: string,
+  site: Site,
+  plan: Plan,
+  ctx: CliExecutorContext,
+  options: ApplyOptions,
+): Promise<void> {
+  const sleep = options.sleep ?? defaultSleep;
+  for (let waited = 0; ; waited += ENV_RETRY_INTERVAL_MS) {
+    try {
+      await updateEnv({ ...params, content }, ctx);
+      return;
+    } catch (error) {
+      if (!isForgeApiError(error) || error.message !== ENV_NOT_READY) throw error;
+      if (waited >= ENV_RETRY_TIMEOUT_MS) {
+        throw new ApplyError(
+          `Forge still refuses the .env of the new site ${site.name} after ${ENV_RETRY_TIMEOUT_MS / 1000} seconds`,
+          [
+            ...createdUserHints(plan),
+            "Run forge sites apply again: it adds the missing .env keys and applies the rest of the site file, but does not overwrite a value that Forge copied from .env.example",
+          ],
+          error,
+        );
+      }
+    }
+    await sleep(ENV_RETRY_INTERVAL_MS);
+  }
 }
 
 interface DatabaseIds {
@@ -490,10 +571,7 @@ async function applyDatabase(
         (created) =>
           new ApplyError(
             `Database user ${change.name} is ${created.status} on Forge, not installed`,
-            [
-              `The database user ${change.name} exists on Forge, but its password was not saved`,
-              `Delete the database user ${change.name} on Forge before you run forge sites apply again`,
-            ],
+            lostPasswordHints(change.name),
           ),
         options,
       );
@@ -602,7 +680,8 @@ async function applyRedirects(
 }
 
 /**
- * Run the changes of a plan for a site that exists.
+ * Run the changes of a plan for a site that exists. `firstPlan` is the plan from before the
+ * creation of the site, only when this run created it.
  */
 async function applyChanges(
   file: SiteFile,
@@ -615,7 +694,7 @@ async function applyChanges(
   credentials: Map<string, Credentials>,
   ctx: CliExecutorContext,
   options: ApplyOptions,
-  newSiteEnv?: Change,
+  firstPlan?: Plan,
 ): Promise<void> {
   const params = { server_id: serverId, site_id: String(site.id) };
   const { env: databaseEnv } = await applyDatabase(file, plan, state, serverId, ctx, options);
@@ -695,7 +774,10 @@ async function applyChanges(
     }
   }
 
-  if (newSiteEnv) {
+  const newSiteEnv = firstPlan?.changes.find(
+    (change) => change.action === "add-env" && change.replace,
+  );
+  if (firstPlan && newSiteEnv) {
     // A site created in this run: the site file owns the whole .env, and the keys that Forge
     // copied from .env.example go away. The generated database keys win over the file.
     options.onChange?.(newSiteEnv);
@@ -704,7 +786,7 @@ async function applyChanges(
       String(value),
     ]);
     const content = setEnvValues("", new Map([...fileEnv, ...env]));
-    await updateEnv({ ...params, content }, ctx);
+    await writeNewSiteEnv(params, content, site, firstPlan, ctx, options);
   } else if (env.size > 0) {
     const addEnv = plan.changes.find((change) => change.action === "add-env");
     if (addEnv) options.onChange?.(addEnv);
@@ -734,7 +816,7 @@ async function applyChanges(
           site_id: site.id,
           name: change.command.slice(0, 255),
           command: change.command,
-          user: "forge",
+          user: change.user ?? DEFAULT_SITE_USER,
           directory: change.directory,
           processes: change.processes,
         },
@@ -745,7 +827,7 @@ async function applyChanges(
         {
           ...params,
           command: change.command,
-          user: "forge",
+          user: change.user ?? DEFAULT_SITE_USER,
           frequency: change.frequency,
           ...(change.cron ? { cron: change.cron } : {}),
         },
@@ -818,11 +900,14 @@ export async function applySiteFile(
         ...(settings.push_to_deploy !== undefined
           ? { push_to_deploy: settings.push_to_deploy }
           : {}),
+        ...(settings.isolated_user
+          ? { is_isolated: true, isolated_user: settings.isolated_user }
+          : {}),
         ...database.ids,
       },
       ctx,
     );
-    await waitForSite(file, serverId, String(created.data.id), ctx, options);
+    await waitForSite(file, firstPlan, serverId, String(created.data.id), ctx, options);
     state = await readRemoteState(file, serverId, ctx);
     plan = buildPlan(file, state, planOptions);
   }
@@ -831,9 +916,6 @@ export async function applySiteFile(
   if (!site) {
     throw new ApplyError(`Site ${file.domain} is not on server ${serverId} after its creation`);
   }
-  const newSiteEnv = createSiteChange
-    ? firstPlan.changes.find((change) => change.action === "add-env" && change.replace)
-    : undefined;
   const credentials = securityCredentials(file, plan, env);
   await applyChanges(
     file,
@@ -846,7 +928,7 @@ export async function applySiteFile(
     credentials,
     ctx,
     options,
-    newSiteEnv,
+    createSiteChange ? firstPlan : undefined,
   );
   return firstPlan;
 }

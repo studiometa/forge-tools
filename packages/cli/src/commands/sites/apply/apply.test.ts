@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { parseEnv } from "../../env/env-diff.ts";
+import { ForgeApiError } from "@studiometa/forge-api";
+
 import { ApplyError, ValidationError } from "../../../errors.ts";
 import {
   applySiteFile,
@@ -16,6 +18,7 @@ import {
 import type { Change } from "./plan.ts";
 import type { SiteFile } from "./site-file.ts";
 import {
+  ENV_NOT_READY,
   certificate,
   daemon,
   fakeForge,
@@ -1101,7 +1104,233 @@ describe("applySiteFile repository hint", () => {
   });
 });
 
+describe("applySiteFile with an isolated user", () => {
+  const file: SiteFile = {
+    server: 123,
+    domain: "a.example.com",
+    type: "other",
+    isolatedUser: "my-app",
+  };
+  const options = { sleep: async () => {}, pollIntervalMs: 10, timeoutMs: 10 };
+
+  it("creates the site, then its worker and its scheduled job, with this user", async () => {
+    const { ctx, calls } = fakeForge();
+    await applySiteFile(
+      {
+        ...file,
+        workers: [{ command: "node {{ FORGE_SITE_PATH }}/server.js", processes: 1 }],
+        schedule: [{ command: "node {{ FORGE_SITE_PATH }}/cron.js", frequency: "hourly" }],
+      },
+      "123",
+      ctx,
+      options,
+    );
+
+    const home = "/home/my-app/a.example.com";
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([
+      [
+        "POST",
+        "/orgs/org/servers/123/sites",
+        expect.objectContaining({ is_isolated: true, isolated_user: "my-app" }),
+      ],
+      [
+        "POST",
+        "/orgs/org/servers/123/background-processes",
+        expect.objectContaining({
+          command: `node ${home}/server.js`,
+          user: "my-app",
+          directory: home,
+        }),
+      ],
+      [
+        "POST",
+        "/orgs/org/servers/123/sites/999/scheduled-jobs",
+        expect.objectContaining({ command: `node ${home}/cron.js`, user: "my-app" }),
+      ],
+    ]);
+  });
+
+  it("does not send the isolation keys without an isolated user", async () => {
+    const { ctx, calls } = fakeForge();
+    await applySiteFile({ ...file, isolatedUser: undefined }, "123", ctx, options);
+
+    const [[, , body]] = calls.filter(([method]) => method === "POST");
+    expect(body).not.toHaveProperty("is_isolated");
+    expect(body).not.toHaveProperty("isolated_user");
+  });
+
+  it("points to the public key of the server when a site with a repository is not installed", async () => {
+    const { ctx } = fakeForge({ newSiteStatuses: ["installing", "installing"] });
+    const error = await applySiteFile(
+      { ...file, repository: { provider: "custom", url: "git@git.example.com:group/a.git" } },
+      "123",
+      ctx,
+      options,
+    ).catch((caught: unknown) => caught);
+
+    expect((error as ApplyError).hints).toEqual([
+      "Run forge sites apply again once the site is installed",
+      "Check that the git host accepts the key of the server: forge servers public-key 123",
+    ]);
+  });
+});
+
+describe("applySiteFile when Forge removes the new site", () => {
+  const file: SiteFile = { server: 123, domain: "a.example.com", type: "other" };
+  const repository = { provider: "custom", url: "git@git.example.com:group/a.git" } as const;
+  const options = { sleep: async () => {}, generatePassword: () => "pw" };
+
+  it("says that the clone failed, and points to the public key of the server", async () => {
+    const { ctx, calls } = fakeForge({ newSiteStatuses: ["installing", "removed"] });
+    const error = await applySiteFile(
+      { ...file, isolatedUser: "my-app", repository, env: { APP_ENV: "production" } },
+      "123",
+      ctx,
+      options,
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApplyError);
+    expect(error).toMatchObject({
+      message:
+        "Forge removed the new site a.example.com during its installation, most probably because the clone of the repository failed",
+      hints: [
+        "Check that the git host accepts the key of the server: forge servers public-key 123",
+        "Then run forge sites apply again",
+      ],
+      cause: { status: 404, message: "No query results for model [App\\Models\\Site] 999" },
+    });
+    expect(calls.filter(([method]) => method === "PUT")).toEqual([]);
+  });
+
+  it("says that the password of a new database user is lost", async () => {
+    const { ctx } = fakeForge({ newSiteStatuses: ["removed"] });
+    const error = await applySiteFile(
+      { ...file, repository, database: { name: "example", user: "example" } },
+      "123",
+      ctx,
+      options,
+    ).catch((caught: unknown) => caught);
+
+    expect((error as ApplyError).hints).toContain(
+      "Delete the database user example on Forge before you run forge sites apply again",
+    );
+  });
+
+  it("does not speak of a clone without a repository", async () => {
+    const { ctx } = fakeForge({ newSiteStatuses: ["removed"] });
+
+    await expect(applySiteFile(file, "123", ctx, options)).rejects.toMatchObject({
+      message: "Forge removed the new site a.example.com during its installation",
+      hints: ["Then run forge sites apply again"],
+    });
+  });
+
+  it("keeps any other error of the API", async () => {
+    const { ctx, client } = fakeForge();
+    const get = client.get.getMockImplementation()!;
+    const failure = new ForgeApiError({ status: 500, message: "Server Error", url: "" });
+    client.get.mockImplementation(async (url: string) => {
+      if (url.endsWith("/sites/999")) throw failure;
+      return get(url);
+    });
+
+    await expect(applySiteFile(file, "123", ctx, options)).rejects.toBe(failure);
+  });
+});
+
+describe("applySiteFile when Forge refuses the .env", () => {
+  const file: SiteFile = {
+    server: 123,
+    domain: "a.example.com",
+    type: "other",
+    repository: { provider: "custom", url: "git@git.example.com:group/a.git" },
+    env: { APP_ENV: "production" },
+    workers: [{ command: "node server.js", processes: 1 }],
+  };
+  const envUpdates = (calls: unknown[][]) =>
+    calls.filter(([method, url]) => method === "PUT" && String(url).endsWith("/environment"));
+
+  it("tries again on a new site, then applies the rest", async () => {
+    const sleep = vi.fn(async (_ms: number) => {});
+    const changes: Change[] = [];
+    const { ctx, calls, state } = fakeForge({ envRefusals: 6 });
+    await applySiteFile(file, "123", ctx, { sleep, onChange: (change) => changes.push(change) });
+
+    expect(state.env).toBe("APP_ENV=production\n");
+    expect(sleep.mock.calls).toEqual(Array.from({ length: 6 }, () => [10_000]));
+    expect(changes.map((change) => change.action)).toEqual([
+      "create-site",
+      "add-env",
+      "create-worker",
+    ]);
+    expect(calls.at(-1)?.[1]).toBe("/orgs/org/servers/123/background-processes");
+  });
+
+  it("stops after 2 minutes, and says that the password of a new database user is lost", async () => {
+    const sleep = vi.fn(async (_ms: number) => {});
+    const { ctx, calls } = fakeForge({ envRefusals: 100 });
+    const error = await applySiteFile(
+      { ...file, database: { name: "example", user: "example" } },
+      "123",
+      ctx,
+      { sleep, generatePassword: () => "pw" },
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApplyError);
+    expect(error).toMatchObject({
+      message: "Forge still refuses the .env of the new site a.example.com after 120 seconds",
+      hints: [
+        "The database user example exists on Forge, but its password was not saved",
+        "Delete the database user example on Forge before you run forge sites apply again",
+        expect.stringContaining("Run forge sites apply again"),
+      ],
+      cause: { message: ENV_NOT_READY },
+    });
+    expect(sleep.mock.calls.reduce((total, [ms]) => total + ms, 0)).toBe(120_000);
+    expect(envUpdates(calls)).toHaveLength(13);
+  });
+
+  it("does not try again on another answer", async () => {
+    const sleep = vi.fn(async () => {});
+    const { ctx, client } = fakeForge();
+    const failure = new ForgeApiError({
+      status: 422,
+      message: "The environment field is required.",
+      url: "",
+    });
+    client.put.mockRejectedValue(failure);
+
+    await expect(applySiteFile(file, "123", ctx, { sleep })).rejects.toBe(failure);
+    expect(client.put).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("does not try again on a site that existed before", async () => {
+    const sleep = vi.fn(async () => {});
+    const { ctx, calls } = fakeForge({ sites: [site(456, "a.example.com")], envRefusals: 1 });
+
+    await expect(applySiteFile(file, "123", ctx, { sleep })).rejects.toThrow(ENV_NOT_READY);
+    expect(envUpdates(calls)).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+});
+
 describe("fakeForge", () => {
+  it("refuses a Let's Encrypt certificate without its settings, as Forge does", async () => {
+    const { client } = fakeForge();
+    const url = "/orgs/org/servers/123/sites/456/domains/456/certificates";
+
+    await expect(client.post(url, { type: "letsencrypt" })).rejects.toThrow(
+      "The letsencrypt.verification method field is required. (and 1 more error)",
+    );
+    await expect(
+      client.post(url, {
+        type: "letsencrypt",
+        letsencrypt: { verification_method: "http-01" },
+      }),
+    ).rejects.toThrow("The letsencrypt.key type field is required.");
+  });
+
   it("rejects a route it does not know", async () => {
     const { client } = fakeForge();
     await expect(client.get("/orgs/org/unknown")).rejects.toThrow("Unexpected GET");
@@ -1399,7 +1628,10 @@ describe("applySiteFile with a certificate", () => {
       [
         "POST",
         "/orgs/org/servers/123/sites/456/domains/45600/certificates",
-        { type: "letsencrypt" },
+        {
+          type: "letsencrypt",
+          letsencrypt: { verification_method: "http-01", key_type: "ecdsa" },
+        },
       ],
     ]);
     expect(state.certificates[45600]).toEqual([

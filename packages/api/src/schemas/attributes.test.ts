@@ -392,6 +392,23 @@ testSchema(
 );
 
 testSchema(
+  "CertificateAttributesSchema of a certificate that Forge creates",
+  CertificateAttributesSchema,
+  {
+    type: "letsencrypt",
+    verification_method: "http-01",
+    key_type: "ecdsa",
+    preferred_chain: null,
+    request_status: "creating",
+    status: "installing",
+    active: null,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+  },
+  { type: 123 },
+);
+
+testSchema(
   "FirewallRuleAttributesSchema",
   FirewallRuleAttributesSchema,
   {
