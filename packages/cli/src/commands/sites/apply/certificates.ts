@@ -30,6 +30,14 @@ export type CertificateChange =
   | { action: "create-certificate"; domain: string; type: CertificateType }
   | { action: "activate-certificate"; domain: string; domainId: number; id: number };
 
+/**
+ * The settings of each type for the certificate request, the defaults of `forge certificates create`.
+ * The OpenAPI spec says that they are optional, but Forge refuses a request without them.
+ */
+const CERTIFICATE_SETTINGS = {
+  letsencrypt: { letsencrypt: { verification_method: "http-01", key_type: "ecdsa" } },
+} as const satisfies Record<CertificateType, object>;
+
 /** The domain names of a file, each once, without case. */
 export function uniqueDomains(names: string[]): string[] {
   const unique: string[] = [];
@@ -156,6 +164,14 @@ export async function applyCertificates(
         "Run apply again once Forge lists the domain",
       ]);
     }
-    await createCertificate({ ...params, domain_id: String(domain.id), type: change.type }, ctx);
+    await createCertificate(
+      {
+        ...params,
+        domain_id: String(domain.id),
+        type: change.type,
+        ...CERTIFICATE_SETTINGS[change.type],
+      },
+      ctx,
+    );
   }
 }

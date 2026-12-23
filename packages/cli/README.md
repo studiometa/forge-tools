@@ -282,7 +282,7 @@ When `apply` creates the site, the site file owns the whole `.env`: once Forge i
 
 Spaces inside the braces are allowed (`{{ SITE_ID }}`). An unknown variable is an error (exit `3`). On a new site, `apply` writes the file after Forge installs the site. On an existing site, the plan shows the diff from Forge to the rendered file (CRLF and the final newline do not count), and `apply` writes it. When `apply` also changes the site or its aliases, it reads the site again and renders the file with the new values. Forge returns the full `server` block on old servers and only its content on recent ones: write the file in the same form as `forge nginx get` prints it.
 
-Forge clones the repository when it creates the site, with the key of the `forge` user of the server (an isolated site needs a deploy key, see below). Add this key to the git host (for example as a deploy key) before `apply` creates the site:
+Forge clones the repository when it creates the site, with the key of the `forge` user of the server. Forge also gives a copy of this key to the user of an isolated site. Add this key to the git host (for example as a deploy key) before `apply` creates the site:
 
 ```bash
 forge servers public-key web-1 > server.pub   # The key only; --format json gives { "public_key": "..." }
@@ -297,13 +297,16 @@ By default, all the sites of a server run as the `forge` user, so one applicatio
 - Give each site its own user: two sites with the same user can read the files of each other. The `forge` user can read the files of every isolated user.
 - Forge sets the user only when it creates the site. To isolate an existing site, create a new one.
 - The workers and scheduled jobs of an isolated site run as its user, also when the file has no `isolatedUser`. `apply` replaces the ones of the site that run as `forge`.
-- An isolated user does not have the key of the server, so it cannot clone a private repository over SSH with it, and Forge removes a new site when its first clone fails. Create the site without `repository`, add its [deploy key](https://forge.laravel.com/docs/sites/repository-access#isolated-sites) to the git host, set the repository, then add `repository` to the site file:
+- Forge installs a copy of the SSH key of the server as the key of the isolated user, so an isolated site clones its repository at creation like any other site: the git host must accept the key of the server (`forge servers public-key`, above).
 
-```bash
-forge sites apply --file config/forge/production/site.json   # Without "repository"
-forge deploy-key create --server <id> --site <id>            # Add this key to the git host
-forge git update --server <id> --site <id> --provider custom --repository git@git.example.com:acme/app.git --branch main
-```
+Isolation protects the files of a site, not these two things:
+
+- Every isolated user can run `sudo supervisorctl stop`, `start` and `restart` on all the workers of the server, also on those of the other sites.
+- All the isolated users have the same git key: each one can clone every repository that accepts the key of the server.
+
+When the first clone of a new site fails, Forge deletes the site and its isolated user a few seconds later, and `apply` stops with an error. Check that the git host accepts the key of the server, then run `apply` again.
+
+Forge can refuse the `.env` of a new site for about a minute after its installation: `apply` tries again for 2 minutes.
 
 The commands of `workers` and `schedule`, and the `directory` of a worker, can use variables named after the [environment variables of the Forge deploy script](https://forge.laravel.com/docs/sites/deployments#environment-variables). Only the values that stay the same between deployments are available:
 

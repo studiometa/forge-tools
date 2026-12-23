@@ -2,6 +2,7 @@
  * Fixtures of Forge resources for the tests of `forge sites apply`.
  */
 
+import { ForgeApiError } from "@studiometa/forge-api";
 import { vi } from "vitest";
 
 import type { CliExecutorContext } from "../../../context.ts";
@@ -215,6 +216,15 @@ function route(url: string): string {
   return decodeURIComponent(url).replace(/^\/orgs\/[^/]+/, "/orgs/org");
 }
 
+/** The answer of Forge to an update of the .env just after the creation of a site. */
+export const ENV_NOT_READY =
+  "The .env file could not be updated. If the site was recently created, please wait at least 60 seconds and try again.";
+
+/** Throw what the API client throws for an error answer of Forge. */
+function refuse(status: number, url: string, message: string): never {
+  throw new ForgeApiError({ status, message, url, body: { message } });
+}
+
 /** A node of a site on the load balancer, with the default weight. */
 export function node(
   serverId: number,
@@ -268,8 +278,13 @@ export interface FakeForge {
   securityRules: SecurityRule[];
   /** Certificates of each domain, by domain ID. New certificates get 700, 701, … */
   certificates: Record<number, Certificate[]>;
-  /** Statuses a new site goes through, one per read. */
+  /**
+   * Statuses a new site goes through, one per read. With `removed`, Forge has deleted the site,
+   * as it does after a first clone that fails.
+   */
   newSiteStatuses: string[];
+  /** How many updates of the .env Forge refuses, as it does just after the creation of a site. */
+  envRefusals: number;
   /** Statuses a new database goes through, one per read. */
   newDatabaseStatuses: string[];
   /** Statuses a new database user goes through, one per read. */
@@ -304,6 +319,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     securityRules: [],
     certificates: {},
     newSiteStatuses: ["installed"],
+    envRefusals: 0,
     newDatabaseStatuses: ["installed"],
     newUserStatuses: ["installed"],
     ...initial,
@@ -400,6 +416,10 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
           (s) => s.id === Number(match![1]),
         )!;
         const status = state.newSiteStatuses.shift() ?? "installed";
+        if (status === "removed") {
+          state.sites = state.sites.filter((s) => s !== found);
+          refuse(404, url, `No query results for model [App\\Models\\Site] ${match[1]}`);
+        }
         found.status = status;
         return doc("sites", found);
       }
@@ -515,6 +535,19 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       const certificates =
         /^\/orgs\/org\/servers\/(?:123|300)\/sites\/\d+\/domains\/(\d+)\/certificates$/.exec(url);
       if (certificates) {
+        // The spec says that these settings are optional, but Forge requires them.
+        const settings = (body.letsencrypt ?? {}) as Record<string, unknown>;
+        const missing = ["verification_method", "key_type"].filter((key) => !settings[key]);
+        if (body.type === "letsencrypt" && missing.length > 0) {
+          const [first, ...others] = missing.map(
+            (key) => `The letsencrypt.${key.replace("_", " ")} field is required.`,
+          );
+          refuse(
+            422,
+            url,
+            others.length > 0 ? `${first} (and ${others.length} more error)` : first,
+          );
+        }
         const created = certificate(700 + createdCertificates++, {
           type: String(body.type),
           request_status: "verifying",
@@ -548,6 +581,10 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       calls.push(["PUT", raw, body]);
       const url = route(raw);
       if (url.endsWith("/environment")) {
+        if (state.envRefusals > 0) {
+          state.envRefusals--;
+          refuse(422, url, ENV_NOT_READY);
+        }
         state.env = String(body.environment);
         return null;
       }

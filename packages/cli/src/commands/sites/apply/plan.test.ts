@@ -544,6 +544,71 @@ describe("buildPlan", () => {
     });
   });
 
+  it.each([
+    "git@git.example.com:acme/app.git",
+    "gitlab@git.example.com:acme/app.git",
+    "git.example.com:acme/app",
+    "ssh://git@git.example.com:2222/acme/app.git",
+    "https://git.example.com/acme/app",
+    "https://user:token@Git.Example.com/acme/app.git/",
+    "acme/app",
+  ])("finds the repository of Forge in %s", (url) => {
+    const remote = { provider: "Custom Git", branch: "main", status: "installed" };
+    const plan = buildPlan(
+      { server: "web-1", domain: "a.example.com", repository: { provider: "custom", url } },
+      sharedServer({
+        site: site(456, "a.example.com", {
+          repository: { ...remote, url: "https://git.example.com/acme/app.git" },
+        }),
+      }),
+    );
+    expect(plan).toEqual({ changes: [], warnings: [] });
+  });
+
+  it.each([
+    "git@git.example.com:acme/other.git",
+    "git@git.example.org:acme/app.git",
+    "git@git.example.com:group/acme/app.git",
+    "acme/other",
+  ])("warns when the repository of Forge is not %s", (url) => {
+    const remote = { provider: "Custom Git", branch: "main", status: "installed" };
+    const plan = buildPlan(
+      { server: "web-1", domain: "a.example.com", repository: { provider: "custom", url } },
+      sharedServer({
+        site: site(456, "a.example.com", {
+          repository: { ...remote, url: "https://git.example.com/acme/app.git" },
+        }),
+      }),
+    );
+    expect(plan.warnings).toEqual([
+      "Repository differs on Forge (https://git.example.com/acme/app.git): apply does not change the repository of a site.",
+    ]);
+  });
+
+  it.each([
+    ["laravel", "Laravel"],
+    ["symfony", "Symfony"],
+    ["statamic", "Statamic"],
+    ["wordpress", "WordPress"],
+    ["phpmyadmin", "phpMyAdmin"],
+    ["php", "PHP"],
+    ["nextjs", "Next.js"],
+    ["nuxtjs", "Nuxt.js"],
+    ["static-html", "Static HTML"],
+    ["other", "Custom"],
+    ["custom", "Custom"],
+  ] as const)("reads the type %s from the label %s of Forge", (type, label) => {
+    const plan = (app_type: string) =>
+      buildPlan(
+        { server: "web-1", domain: "a.example.com", type },
+        sharedServer({ site: site(456, "a.example.com", { app_type }) }),
+      );
+    expect(plan(label).warnings).toEqual([]);
+    expect(plan("Craft").warnings).toEqual([
+      "Site type differs on Forge (Craft): apply does not change the type of a site.",
+    ]);
+  });
+
   it("warns about a different repository or type, which apply does not change", () => {
     const plan = buildPlan(
       {

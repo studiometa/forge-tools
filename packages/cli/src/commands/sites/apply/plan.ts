@@ -306,6 +306,43 @@ function sameName(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** The `app_type` that Forge returns for each type of the site file (`AppType` in the spec). */
+const SITE_TYPE_LABELS: Record<NonNullable<SiteFile["type"]>, string> = {
+  laravel: "Laravel",
+  symfony: "Symfony",
+  statamic: "Statamic",
+  wordpress: "WordPress",
+  phpmyadmin: "phpMyAdmin",
+  php: "PHP",
+  nextjs: "Next.js",
+  nuxtjs: "Nuxt.js",
+  "static-html": "Static HTML",
+  other: "Custom",
+  custom: "Custom",
+};
+
+/**
+ * The host and the path of a repository, from an HTTPS or SSH URL, the short SSH form
+ * (`git@host:path`) or `owner/name`, which has no host.
+ */
+function parseRepository(url: string): { host?: string; path: string } {
+  const match =
+    /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(url) ??
+    /^(?:[^/@:]+@)?([^/:]+):(.+)$/.exec(url);
+  const path = (match?.[2] ?? url).replaceAll(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+  return { host: match?.[1], path };
+}
+
+/**
+ * Forge returns the HTTPS URL of a repository that the file clones over SSH: compare the host and
+ * the path, not the protocol, the SSH user or the port.
+ */
+function sameRepository(a: string, b: string): boolean {
+  const [first, second] = [parseRepository(a), parseRepository(b)];
+  if (first.path !== second.path) return false;
+  return !first.host || !second.host || sameName(first.host, second.host);
+}
+
 /**
  * Pair declared items with existing ones that have the same key, each existing item once.
  * Returns the declared items without a match and the existing items without a match.
@@ -396,16 +433,12 @@ function planSite(file: SiteFile, site: Site | null, changes: Change[], warnings
   }
 
   const url = site.repository?.url;
-  if (
-    file.repository &&
-    url &&
-    url.replace(/\.git$/, "") !== file.repository.url.replace(/\.git$/, "")
-  ) {
+  if (file.repository && url && !sameRepository(url, file.repository.url)) {
     warnings.push(
       `Repository differs on Forge (${url}): apply does not change the repository of a site.`,
     );
   }
-  if (file.type && site.app_type && !sameName(site.app_type, file.type)) {
+  if (file.type && site.app_type && !sameName(site.app_type, SITE_TYPE_LABELS[file.type])) {
     warnings.push(
       `Site type differs on Forge (${site.app_type}): apply does not change the type of a site.`,
     );
