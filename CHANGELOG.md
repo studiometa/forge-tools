@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file. Each pull r
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.8.4 - 2026-12-23
+
+### Added
+
+- **CLI**: Add `isolatedUser` to the site file of `forge sites apply`, to create an isolated site with its own Linux user ([#192])
+
+### Fixed
+
+- **CLI**: Run the workers and scheduled jobs of an isolated site as its user in `forge sites apply`, not as `forge` ([#192])
+- **CLI**: Send the `http-01` verification method and the `ecdsa` key type with the Let's Encrypt requests of `forge sites apply` and `forge load-balancer apply`: Forge refused every request without them ([#192])
+- **API**: Accept the `null` that Forge gives for `active` when it creates a certificate: the request succeeded, but the CLI ended with `Expected boolean but received null` ([#192])
+- **CLI**: Try again for 2 minutes in `forge sites apply` when Forge refuses the `.env` of a site that it has just created ([#192])
+- **CLI**: Say in `forge sites apply` that Forge removed a new site, most probably after a failed clone, instead of `No query results for model` ([#192])
+- **CLI**: Remove the false warnings of `forge sites apply` about the repository (SSH and HTTPS URLs of the same one) and the type of a site (`other` is `Custom` on Forge) ([#192])
+
+[#192]: https://github.com/studiometa/forge-tools/pull/192
+
 ## 0.8.3 - 2026-12-21
 
 ### Dependencies

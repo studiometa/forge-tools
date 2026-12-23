@@ -1,6 +1,6 @@
 {
   "name": "@studiometa/forge-cli",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "CLI tool for managing Laravel Forge servers, sites, and deployments",
   "keywords": [
     "ai-agent",
