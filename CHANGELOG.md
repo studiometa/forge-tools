@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file. Each pull r
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.8.5 - 2026-12-24
+
+### Added
+
+- **CLI**: Add an optional `name` to the `workers` of the site file of `forge sites apply`, used when `apply` creates the worker ([#193])
+
+### Fixed
+
+- **CLI**: Name the new workers of `forge sites apply` after the site with an index (`example.com-1`), not after their command: Forge refused a changed worker when the first 255 characters of its command were the same. The workers that exist keep their name and are not restarted ([#193])
+
+[#193]: https://github.com/studiometa/forge-tools/pull/193
+
 ## 0.8.4 - 2026-12-23
 
 ### Added
