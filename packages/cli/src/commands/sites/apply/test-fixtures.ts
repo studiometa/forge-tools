@@ -221,8 +221,13 @@ export const ENV_NOT_READY =
   "The .env file could not be updated. If the site was recently created, please wait at least 60 seconds and try again.";
 
 /** Throw what the API client throws for an error answer of Forge. */
-function refuse(status: number, url: string, message: string): never {
-  throw new ForgeApiError({ status, message, url, body: { message } });
+function refuse(
+  status: number,
+  url: string,
+  message: string,
+  errors?: Record<string, string[]>,
+): never {
+  throw new ForgeApiError({ status, message, url, body: { message, ...(errors && { errors }) } });
 }
 
 /** A node of a site on the load balancer, with the default weight. */
@@ -263,6 +268,10 @@ export interface FakeForge {
   legacySites: number[];
   daemons: Daemon[];
   siteDaemonIds: number[];
+  /** Names of the daemons, by ID: Forge refuses a second one, but never returns them. */
+  daemonNames: Record<number, string>;
+  /** IDs of the daemons that Forge fails to delete. */
+  daemonDeletionFailures: number[];
   jobs: ScheduledJob[];
   siteJobIds: number[];
   databases: Array<{ id: number; name: string }>;
@@ -308,6 +317,8 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     legacySites: [],
     daemons: [],
     siteDaemonIds: [],
+    daemonNames: {},
+    daemonDeletionFailures: [],
     jobs: [],
     siteJobIds: [],
     databases: [],
@@ -325,6 +336,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     ...initial,
   };
   const calls: Call[] = [];
+  let createdDaemons = 0;
   let createdDatabases = 0;
   let createdUsers = 0;
   let createdRedirects = 0;
@@ -570,7 +582,21 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
         return null;
       }
       if (url === "/orgs/org/servers/123/background-processes") {
-        return doc("backgroundProcesses", daemon(90, String(body.command), String(body.directory)));
+        const name = String(body.name);
+        if (Object.values(state.daemonNames).includes(name)) {
+          const message = "The name has already been taken.";
+          refuse(422, url, message, { name: [message] });
+        }
+        const created = daemon(
+          90 + createdDaemons++,
+          String(body.command),
+          String(body.directory),
+          { user: String(body.user), processes: Number(body.processes) },
+        );
+        state.daemons = [...state.daemons, created];
+        state.siteDaemonIds = [...state.siteDaemonIds, created.id];
+        state.daemonNames[created.id] = name;
+        return doc("backgroundProcesses", created);
       }
       if (url.endsWith("/scheduled-jobs")) {
         return doc("jobs", job(91, String(body.command)));
@@ -617,6 +643,13 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
     }),
     delete: vi.fn(async (url: string) => {
       calls.push(["DELETE", url]);
+      const removedDaemon = /\/background-processes\/(\d+)$/.exec(route(url));
+      if (removedDaemon) {
+        const id = Number(removedDaemon[1]);
+        if (state.daemonDeletionFailures.includes(id)) refuse(500, url, "Server Error");
+        state.daemons = state.daemons.filter((item) => item.id !== id);
+        delete state.daemonNames[id];
+      }
       const removed = /\/redirect-rules\/(\d+)$/.exec(route(url));
       if (removed)
         state.redirects = state.redirects.filter((rule) => rule.id !== Number(removed[1]));

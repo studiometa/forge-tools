@@ -14,6 +14,7 @@ import { assertCommandTemplate } from "./command-template.ts";
 import { deployScriptPath } from "./deploy-script.ts";
 import { assertNginxTemplate } from "./nginx.ts";
 import { templateVariables } from "./template.ts";
+import { MAX_WORKER_NAME_LENGTH, nameKey } from "./worker-names.ts";
 
 /** URL of the JSON Schema of the site file, published with the package. */
 export const SITE_FILE_SCHEMA_URL =
@@ -68,10 +69,35 @@ const isolatedUser = v.pipe(
 );
 
 export const WorkerSchema = v.strictObject({
+  name: v.optional(
+    v.pipe(
+      v.string(),
+      v.trim(),
+      v.nonEmpty("must not be empty"),
+      v.maxLength(MAX_WORKER_NAME_LENGTH, `must have at most ${MAX_WORKER_NAME_LENGTH} characters`),
+    ),
+  ),
   command: text,
   processes: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)), 1),
   directory: v.optional(text),
 });
+
+/** Workers: Forge refuses two background processes with the same name on a server. */
+export const WorkerListSchema = v.pipe(
+  v.array(WorkerSchema),
+  v.rawCheck(({ dataset, addIssue }) => {
+    if (!dataset.typed) return;
+    const seen = new Map<string, number>();
+    for (const [index, { name }] of dataset.value.entries()) {
+      if (name === undefined) continue;
+      const other = seen.get(nameKey(name));
+      if (other !== undefined) {
+        addIssue({ message: `workers[${index}] has the name ${name}, like workers[${other}]` });
+      }
+      seen.set(nameKey(name), index);
+    }
+  }),
+);
 
 export const ScheduledJobSchema = v.pipe(
   v.strictObject({
@@ -277,7 +303,7 @@ export const SiteFileSchema = v.strictObject({
   certificate: v.optional(v.picklist(CERTIFICATE_TYPES)),
   pushToDeploy: v.optional(v.boolean()),
   deploymentRetention: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
-  workers: v.optional(v.array(WorkerSchema)),
+  workers: v.optional(WorkerListSchema),
   schedule: v.optional(v.array(ScheduledJobSchema)),
 });
 

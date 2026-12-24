@@ -25,6 +25,7 @@ import {
   readSiteFile,
   siteDatabases,
 } from "./site-file.ts";
+import { MAX_WORKER_NAME_LENGTH } from "./worker-names.ts";
 
 const example = {
   $schema: SITE_FILE_SCHEMA_URL,
@@ -491,6 +492,13 @@ describe("site.schema.json", () => {
       pattern: regex.requirement.source,
       maxLength: maxLength.requirement,
       not: { enum: ["forge", "root"] },
+    });
+  });
+
+  it("has the same limit for the name of a worker as the valibot schema", () => {
+    expect(schema.properties.workers.items.properties.name).toMatchObject({
+      minLength: 1,
+      maxLength: MAX_WORKER_NAME_LENGTH,
     });
   });
 

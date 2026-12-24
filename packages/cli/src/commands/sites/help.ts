@@ -93,6 +93,10 @@ ${colors.bold("SITE FILE:")}
                                           {{FORGE_SITE_BRANCH}}, {{FORGE_SITE_ID}},
                                           {{FORGE_SITE_PATH}} and {{FORGE_SITE_USER}};
                                           the rest is sent as written
+    workers [{ name }]                    Optional name, used only to create a worker (default
+                                          <domain>-<index>). Forge never returns names: a change
+                                          of the name alone does nothing. A changed worker gets
+                                          <name>-<index> while the old one has the name
 
   A worker or scheduled job is deleted only when it surely belongs to the site:
   Forge lists it on the site, or its directory (or, without a directory, its command)

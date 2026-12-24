@@ -251,7 +251,7 @@ describe("applySiteFile", () => {
         "/orgs/org/servers/123/background-processes",
         {
           site_id: 456,
-          name: "php artisan queue:work --queue=new",
+          name: "a.example.com-1",
           command: "php artisan queue:work --queue=new",
           user: "forge",
           directory: A,
