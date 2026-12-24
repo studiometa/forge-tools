@@ -67,6 +67,7 @@ import {
 } from "./plan.ts";
 import { type SiteFile, siteDatabases } from "./site-file.ts";
 import { renderTemplate, templateVariables } from "./template.ts";
+import { workerNamer } from "./worker-names.ts";
 
 /**
  * Resolve the server of the site file, always with an exact name (never a partial match).
@@ -806,21 +807,29 @@ async function applyChanges(
 
   await applyCertificates(plan.changes, serverId, site, ctx, options.onChange);
 
+  const createWithName = workerNamer({
+    siteName: site.name,
+    declared: (file.workers ?? []).flatMap((worker) => worker.name ?? []),
+    daemonCount: (state.daemons?.length ?? 0) + creations.length,
+  });
+
   // Create first, then delete: a changed worker runs again before the old one stops.
   for (const change of creations) {
     options.onChange?.(change);
     if (change.action === "create-worker") {
-      await createDaemon(
-        {
-          server_id: serverId,
-          site_id: site.id,
-          name: change.command.slice(0, 255),
-          command: change.command,
-          user: change.user ?? DEFAULT_SITE_USER,
-          directory: change.directory,
-          processes: change.processes,
-        },
-        ctx,
+      await createWithName(change, (name) =>
+        createDaemon(
+          {
+            server_id: serverId,
+            site_id: site.id,
+            name,
+            command: change.command,
+            user: change.user ?? DEFAULT_SITE_USER,
+            directory: change.directory,
+            processes: change.processes,
+          },
+          ctx,
+        ),
       );
     } else if (change.action === "create-job") {
       await createScheduledJob(

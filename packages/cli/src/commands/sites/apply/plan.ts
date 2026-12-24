@@ -37,6 +37,7 @@ import {
   type SiteFile,
   siteDatabases,
 } from "./site-file.ts";
+import { indexedName } from "./worker-names.ts";
 import {
   type Ownership,
   type SiteRoots,
@@ -180,6 +181,13 @@ export type Change =
     }
   | {
       action: "create-worker";
+      /** The name of the site file; absent for the default name, `<site>-<index>`. */
+      name?: string;
+      /**
+       * The plan also deletes workers of the site. Forge does not tell their names: when one of
+       * them has `name`, the new worker gets `<name>-2`, `<name>-3`…
+       */
+      nameMayGetIndex?: true;
       command: string;
       directory: string;
       processes: number;
@@ -761,6 +769,7 @@ function planWorkers(
       directory = rendersLater ? written : resolvePath(workDirectory, written);
     }
     return {
+      name: worker.name,
       command,
       directory,
       processes: worker.processes,
@@ -799,9 +808,17 @@ function planWorkers(
     },
   );
 
+  // Never delete a daemon of root, or one whose owner is not certain.
+  const isDeleted = ({ daemon, ownership }: (typeof unmatched)[number]) =>
+    ownership === "site" && daemon.user !== "root";
+  const deletesWorkers = unmatched.some(isDeleted);
+
+  // The name is not part of the comparison: the Forge API does not return it.
   for (const worker of missing) {
     changes.push({
       action: "create-worker",
+      ...(worker.name === undefined ? {} : { name: worker.name }),
+      ...(worker.name !== undefined && deletesWorkers ? { nameMayGetIndex: true as const } : {}),
       command: worker.command,
       directory: worker.directory,
       processes: worker.processes,
@@ -810,9 +827,9 @@ function planWorkers(
     });
   }
 
-  for (const { daemon, ownership } of unmatched) {
-    // Never delete a daemon of root, or one whose owner is not certain.
-    if (ownership === "site" && daemon.user !== "root") {
+  for (const candidate of unmatched) {
+    const { daemon, ownership } = candidate;
+    if (isDeleted(candidate)) {
       changes.push({
         action: "delete-worker",
         id: daemon.id,
@@ -1023,7 +1040,7 @@ export function describeChange(change: Change): string {
     case "activate-certificate":
       return describeCertificateChange(change);
     case "create-worker":
-      return `+ create worker: ${change.command} (directory: ${change.directory}, processes: ${change.processes}${describeUser(change.user)}${change.rendersLater ? RENDERS_LATER : ""})`;
+      return `+ create worker: ${change.command} (${describeWorkerName(change)}directory: ${change.directory}, processes: ${change.processes}${describeUser(change.user)}${change.rendersLater ? RENDERS_LATER : ""})`;
     case "delete-worker":
       return `- delete worker ${change.id}: ${change.command} (directory: ${quoted(change.directory)}, processes: ${change.processes}${describeUser(change.user)})`;
     case "create-job":
@@ -1031,6 +1048,15 @@ export function describeChange(change: Change): string {
     case "delete-job":
       return `- delete scheduled job ${change.id}: ${change.command} (${change.frequency.toLowerCase()} ${change.cron}${describeUser(change.user)})`;
   }
+}
+
+/** The declared name of a new worker; nothing for the default name. */
+function describeWorkerName(change: { name?: string; nameMayGetIndex?: true }): string {
+  if (change.name === undefined) return "";
+  const other = change.nameMayGetIndex
+    ? ` (${indexedName(change.name, 2)} or the next free index if an old worker has this name)`
+    : "";
+  return `name: ${change.name}${other}, `;
 }
 
 /**
