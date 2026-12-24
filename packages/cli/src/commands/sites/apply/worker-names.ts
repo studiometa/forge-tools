@@ -26,11 +26,14 @@ export function nameKey(name: string): string {
 
 /** The message of Forge when it refuses the name of a background process, or null. */
 export function refusedName(error: unknown): string | null {
-  if (!isForgeApiError(error) || error.status !== 422) return null;
+  if (!isForgeApiError(error)) return null;
+  const { status, message } = error;
   const { errors } = (error.body ?? {}) as { errors?: Record<string, string | string[]> };
-  if (errors?.name) return [errors.name].flat().join(" ");
-  // The fields are missing or have another key: trust only a message about a name in use.
-  return /\bname\b.*\b(taken|exists?|in use|unique)\b/i.test(error.message) ? error.message : null;
+  if (status === 422 && errors?.name) return [errors.name].flat().join(" ");
+  // Without this field, trust only a message about a name in use, such as "The name must be unique.
+  // Please choose a different name.", and never an answer about the access or the rate limit.
+  if (status < 400 || status >= 500 || [401, 403, 404, 429].includes(status)) return null;
+  return /\bname\b.*\b(taken|exists?|in use|unique)\b/i.test(message) ? message : null;
 }
 
 export interface WorkerNamesOptions {

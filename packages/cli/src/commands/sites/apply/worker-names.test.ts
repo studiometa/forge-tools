@@ -187,7 +187,8 @@ describe("declared worker names", () => {
     ).catch((reason: unknown) => reason);
 
     expect(error).toMatchObject({
-      message: "Forge refused the name queue for a worker: The name has already been taken.",
+      message:
+        "Forge refused the name queue for a worker: The name must be unique. Please choose a different name.",
       hints: expect.arrayContaining([expect.stringContaining("Change the name of the worker")]),
     });
     expect(writes(api)).toEqual([`POST ${URL}`]);
@@ -236,9 +237,15 @@ describe("workerNamer", () => {
   });
 
   it("recognizes a refused name", () => {
-    const taken = "The name has already been taken.";
+    const taken = "The name must be unique. Please choose a different name.";
     expect(refusedName(refusal({ errors: { name: [taken] } }))).toBe(taken);
     expect(refusedName(refusal({ message: taken }, taken))).toBe(taken);
+    expect(refusedName(refusal({ message: taken }, taken, 400))).toBe(taken);
+    expect(refusedName(refusal({ message: taken }, taken, 409))).toBe(taken);
+    for (const status of [401, 403, 404, 429, 500]) {
+      expect(refusedName(refusal({ message: taken }, taken, status))).toBeNull();
+    }
+    expect(refusedName(refusal({ errors: { name: ["Invalid."] } }, "Refused", 409))).toBeNull();
     expect(refusedName(refusal(null))).toBeNull();
     expect(refusedName(refusal({ errors: { name: [taken] } }, taken, 500))).toBeNull();
     expect(refusedName(new Error(taken))).toBeNull();

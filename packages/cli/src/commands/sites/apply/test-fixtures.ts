@@ -584,7 +584,7 @@ export function fakeForge(initial: Partial<FakeForge> = {}) {
       if (url === "/orgs/org/servers/123/background-processes") {
         const name = String(body.name);
         if (Object.values(state.daemonNames).includes(name)) {
-          const message = "The name has already been taken.";
+          const message = "The name must be unique. Please choose a different name.";
           refuse(422, url, message, { name: [message] });
         }
         const created = daemon(
