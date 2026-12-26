@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file. Each pull r
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.8.6 - 2026-12-26
+
+### Security
+
+- **MCP**: Answer `400` to a request with a malformed URL such as `/%C0`: one request without authentication stopped the HTTP server. Update `h3` from 2.0.1-rc.20 to 2.1.2 ([#194])
+
+[#194]: https://github.com/studiometa/forge-tools/pull/194
+
 ## 0.8.5 - 2026-12-24
 
 ### Added
