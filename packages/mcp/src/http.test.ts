@@ -226,6 +226,14 @@ describe("createHealthApp", () => {
     expect(data).toEqual({ status: "ok" });
   });
 
+  it.each(["/%C0", "/%", "/%E0%A4%A"])("GET %s should not stop the server", async (path) => {
+    const response = await fetch(`${baseUrl}${path}`);
+    expect(response.status).toBe(400);
+
+    const health = await fetch(`${baseUrl}/health`);
+    expect(health.status).toBe(200);
+  });
+
   // OAuth endpoints served by createHealthApp
   it("GET /.well-known/oauth-authorization-server should return OAuth metadata", async () => {
     const response = await fetch(`${baseUrl}/.well-known/oauth-authorization-server`);
